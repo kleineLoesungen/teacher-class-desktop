@@ -221,6 +221,8 @@ pub enum Scope {
     Group,
     Item,
     Grade,
+    /// Eine Notenschlüssel-Variante der Prüfung.
+    Variant,
 }
 
 type Field = (&'static str, &'static str);
@@ -284,7 +286,22 @@ const GRADE: &[Field] = &[
     ("name", "Name der Note"),
     ("von", "ab dieser Punktzahl"),
     ("bis", "bis zu dieser Punktzahl"),
-    ("anzahl", "Zahl der Schüler der Klasse mit dieser Note"),
+    (
+        "anzahl",
+        "Zahl der Schüler der Klasse mit dieser Note nach diesem Notenschlüssel (Hauptmatrix: Schüler, bei denen alle Punkte zählen)",
+    ),
+    (
+        "anzahl_gesamt",
+        "Zahl aller Schüler der Klasse mit dieser Note, gleich nach welchem Notenschlüssel",
+    ),
+];
+const VARIANT: &[Field] = &[
+    ("name", "Bezeichnung, z. B. „ohne Rechtschreibung“"),
+    ("max_punkte", "Höchstpunktzahl ohne die entfallenden Punkte"),
+    (
+        "anzahl_schueler",
+        "Zahl der Schüler der Klasse mit diesem Notenschlüssel",
+    ),
 ];
 
 /// Liste: Name, Beschreibung, Eintragsart.
@@ -298,6 +315,7 @@ fn scalars(scope: Scope) -> Vec<&'static [Field]> {
         Scope::Group => vec![GROUP],
         Scope::Item => vec![ITEM],
         Scope::Grade => vec![GRADE],
+        Scope::Variant => vec![VARIANT],
     }
 }
 
@@ -308,8 +326,18 @@ fn lists(scope: Scope) -> &'static [ListDef] {
         Scope::Grade,
     );
     const GROUPS: ListDef = ("gruppen", "die Gruppen des Schemas", Scope::Group);
+    const VARIANTS: ListDef = (
+        "varianten",
+        "die Notenschlüssel-Varianten der Prüfung (je Kombination entfallender optionaler Punkte eine Matrix); leer, wenn es keine gibt",
+        Scope::Variant,
+    );
+    const VARIANT_GRADES: ListDef = (
+        "noten",
+        "die Bewertungsmatrix dieser Variante, aufsteigend nach „ab“",
+        Scope::Grade,
+    );
     match scope {
-        Scope::RootStudent => &[GRADES, GROUPS],
+        Scope::RootStudent => &[GRADES, GROUPS, VARIANTS],
         Scope::RootClass => &[
             GRADES,
             (
@@ -317,9 +345,11 @@ fn lists(scope: Scope) -> &'static [ListDef] {
                 "die Schüler der Klasse, alphabetisch",
                 Scope::Student,
             ),
+            VARIANTS,
         ],
         Scope::Student => &[GROUPS],
         Scope::Group => &[("aufgaben", "die Punkte der Gruppe", Scope::Item)],
+        Scope::Variant => &[VARIANT_GRADES],
         Scope::Item | Scope::Grade => &[],
     }
 }
@@ -897,17 +927,49 @@ Klasse: {{klasse}} — {{anzahl_schueler}} Schüler/innen, Höchstpunktzahl {{ma
 
 ## Ergebnisse
 
+{{#wenn varianten}}
+| Schüler/in | Notenschlüssel | Punkte | Note |
+|:-----------|:---------------|:------:|:----:|
+{{#schueler}}
+| {{schueler}} | {{#wenn wertung}}{{wertung}}{{#sonst}}alle Punkte{{/wenn}} | {{gesamtpunkte}} / {{schueler_max_punkte}} | {{note}} |
+{{/schueler}}
+{{#sonst}}
 | Schüler/in | Punkte | Note |
 |:-----------|:------:|:----:|
 {{#schueler}}
 | {{schueler}} | {{gesamtpunkte}} | {{note}} |
 {{/schueler}}
+{{/wenn}}
 
 ## Notenspiegel
+
+{{#wenn varianten}}
+### Alle Punkte zählen (Höchstpunktzahl {{max_punkte}})
+
+{{/wenn}}
+| Note | Punkte (ab – bis) | Anzahl |
+|:----:|:-----------------:|:------:|
+{{#noten}}
+| {{name}} | {{von}} – {{bis}} | {{anzahl}} |
+{{/noten}}
+{{#varianten}}
+
+### {{name}} (Höchstpunktzahl {{max_punkte}})
 
 | Note | Punkte (ab – bis) | Anzahl |
 |:----:|:-----------------:|:------:|
 {{#noten}}
 | {{name}} | {{von}} – {{bis}} | {{anzahl}} |
 {{/noten}}
+{{/varianten}}
+{{#wenn varianten}}
+
+### Alle Schüler zusammen
+
+| Note | Anzahl |
+|:----:|:------:|
+{{#noten}}
+| {{name}} | {{anzahl_gesamt}} |
+{{/noten}}
+{{/wenn}}
 "#;

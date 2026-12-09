@@ -15,6 +15,13 @@ body,
   margin: 0;
 }
 
+/* Eine Desktop-Anwendung, keine Webseite: Gescrollt wird nur in den Bereichen
+   (Liste, Inhalt), nie das ganze Fenster. */
+html,
+body {
+  overflow: hidden;
+}
+
 body {
   font-family: var(--font-ui);
   font-size: 14px;
@@ -70,6 +77,8 @@ textarea.body-input {
   color: var(--muted);
 }
 
+/* Für Bildschirmleser. Steht in einem scrollenden Bereich, der `position:
+   relative` haben muss (siehe `.class-body`). */
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -354,10 +363,36 @@ input[type="color"] {
 
 .editor-head {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: flex-start;
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border);
+}
+
+/* Der Name (im Bearbeiten das Eingabefeld) behält eine lesbare Breite.
+   Reicht der Platz neben den Knöpfen nicht, rückt die Knopfgruppe als Ganzes
+   in die nächste Zeile — statt den Namen zusammenzudrücken, die Knöpfe auf
+   zwei Zeilen zu verteilen oder ihre Beschriftung umzubrechen. */
+.editor-head > .grow {
+  flex: 1 1 36rem;
+}
+
+/* Klassennamen sind kurz (höchstens 24 Zeichen). */
+.editor-head > .grow.short {
+  flex-basis: 12rem;
+}
+
+.head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.head-actions > button {
+  white-space: nowrap;
 }
 
 .title-input {
@@ -434,6 +469,10 @@ input[type="color"] {
 }
 
 .class-body {
+  /* Bezugsrahmen für absolut gesetzte Kinder (`.visually-hidden`). Ohne ihn
+     hängen sie am Fenster statt am Bereich, ragen beim Scrollen unten heraus
+     und machen die ganze Seite scrollbar. */
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;

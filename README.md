@@ -140,6 +140,12 @@ Note, Abschluss-Satz und die Bewertungsmatrix — bei einer Variante deren
 Matrix, „entfällt“ bei den entfallenden Punkten und eine Zeile „Notenschlüssel:
 ohne …“. Die Standardvorlage „je Klasse“
 ist eine Übersicht mit allen Schülern, Punkten und Noten sowie dem Notenspiegel.
+Hat die Prüfung Varianten, nennt sie je Schüler den Notenschlüssel und die
+Höchstpunktzahl und zeigt je Matrix einen eigenen Notenspiegel (gezählt nur die
+Schüler, für die sie gilt), dazu einen gemeinsamen für alle. In eigenen
+Vorlagen gibt es dafür die Liste `{{#varianten}}` mit `{{name}}`,
+`{{max_punkte}}`, `{{anzahl_schueler}}` und ihren `{{#noten}}`; je Note zählt
+`{{anzahl}}` nach diesem Notenschlüssel, `{{anzahl_gesamt}}` über alle.
 Die Seitenaufteilung berechnet die App selbst (`crates/core/src/export_pdf.rs`);
 ein Tabellenprogramm ist nicht beteiligt. Ist eine Tabelle durch lange
 Begründungen höher als eine Seite, läuft sie auf der nächsten weiter, mit

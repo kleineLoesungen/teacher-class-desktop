@@ -528,6 +528,26 @@ fn im_excel_export_steht_die_variante_mit_eigener_matrix() {
     assert!(strings.contains("Notenschlüssel"), "{strings}");
 }
 
+/// Text, wie er im Inhaltsstrom des PDF steht (WinAnsi, hexadezimal).
+fn hex(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            let byte = match c {
+                'ä' => 0xE4,
+                'ü' => 0xFC,
+                'ö' => 0xF6,
+                c => c as u8,
+            };
+            format!("{byte:02X}")
+        })
+        .collect()
+}
+
+fn pdf_text(a: &Aufbau, dir: &std::path::Path, file: &str) -> String {
+    String::from_utf8_lossy(&export_pdf::build(&a.conn, dir, a.exam, a.class, file).unwrap())
+        .into_owned()
+}
+
 #[test]
 fn im_pdf_steht_entfaellt_und_die_matrix_der_variante() {
     let a = aufbau();
@@ -547,22 +567,85 @@ fn im_pdf_steht_entfaellt_und_die_matrix_der_variante() {
     )
     .into_owned();
 
-    let hex = |text: &str| -> String {
-        text.chars()
-            .map(|c| {
-                let byte = match c {
-                    'ä' => 0xE4,
-                    'ü' => 0xFC,
-                    'ö' => 0xF6,
-                    c => c as u8,
-                };
-                format!("{byte:02X}")
-            })
-            .collect()
-    };
     for expected in ["Notenschlüssel: ohne Rechtschreibung", "entfällt", "18"] {
         assert!(pdf.contains(&hex(expected)), "{expected} fehlt");
     }
     // Die bis-Grenze der Variante (14,5) steht auf Max' Seite.
     assert!(pdf.contains(&hex("14,5")), "Matrix der Variante fehlt");
+}
+
+#[test]
+fn die_klassenvorlage_zaehlt_je_notenschluessel_und_kennt_die_varianten() {
+    let a = aufbau();
+    let dir = tempfile::tempdir().unwrap();
+    punkte(&a, a.max, 0, 0, 15.0);
+    waehle(&a, a.max, vec![at(1, 0)]);
+    punkte(&a, a.eva, 0, 0, 15.0);
+    // Jeder Wert in einem eigenen Absatz, damit er am Stück im PDF steht.
+    std::fs::write(
+        dir.path().join("print_test_class_zaehlen.md"),
+        "{{#noten}}\nH {{name}} {{anzahl}} {{anzahl_gesamt}}\n\n{{/noten}}\
+         {{#varianten}}\nV {{name}} {{max_punkte}} {{anzahl_schueler}}\n\n\
+         {{#noten}}\nW {{name}} {{anzahl}} {{anzahl_gesamt}}\n\n{{/noten}}{{/varianten}}",
+    )
+    .unwrap();
+
+    let pdf = pdf_text(&a, dir.path(), "print_test_class_zaehlen.md");
+
+    // Hauptmatrix: Eva (15 von 20) hat die 3, Max zählt hier nicht mit.
+    assert!(pdf.contains(&hex("H 3 1 1")), "Eva in der Hauptmatrix");
+    assert!(
+        pdf.contains(&hex("H 1 0 1")),
+        "Max nicht in der Hauptmatrix"
+    );
+    // Variante: Max (15 von 18) hat die 1.
+    assert!(pdf.contains(&hex("V ohne Rechtschreibung 18 1")));
+    assert!(pdf.contains(&hex("W 1 1 1")), "Max in der Variante");
+    assert!(pdf.contains(&hex("W 3 0 1")), "Eva nicht in der Variante");
+}
+
+#[test]
+fn die_standardvorlage_je_klasse_zeigt_notenschluessel_und_varianten() {
+    let a = aufbau();
+    let dir = tempfile::tempdir().unwrap();
+    punkte(&a, a.max, 0, 0, 15.0);
+    waehle(&a, a.max, vec![at(1, 0)]);
+
+    let pdf = pdf_text(&a, dir.path(), template::CLASS_STANDARD_FILE);
+
+    for expected in [
+        "Notenschlüssel",
+        "alle Punkte",
+        "15 / 18",
+        "Alle Punkte zählen (Höchstpunktzahl 20)",
+        "ohne Rechtschreibung (Höchstpunktzahl 18)",
+        "Alle Schüler zusammen",
+    ] {
+        assert!(pdf.contains(&hex(expected)), "{expected} fehlt");
+    }
+}
+
+#[test]
+fn ohne_varianten_bleibt_die_standardvorlage_je_klasse_wie_bisher() {
+    let conn = db::open_in_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let c = class::create(&conn, ClassInput::new("7a", 2025)).unwrap();
+    student::add_many(&conn, c.id, "Muster, Max").unwrap();
+    let mut input = beispiel(vec![c.id]);
+    input.variants.clear();
+    let e = exam::create(&conn, input).unwrap();
+
+    let pdf = String::from_utf8_lossy(
+        &export_pdf::build(&conn, dir.path(), e.id, c.id, template::CLASS_STANDARD_FILE).unwrap(),
+    )
+    .into_owned();
+
+    assert!(pdf.contains(&hex("Notenspiegel")));
+    for absent in [
+        "Notenschlüssel",
+        "Alle Schüler zusammen",
+        "Alle Punkte zählen",
+    ] {
+        assert!(!pdf.contains(&hex(absent)), "{absent} gehört nicht hinein");
+    }
 }

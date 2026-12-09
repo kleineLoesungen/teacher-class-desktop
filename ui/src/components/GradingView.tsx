@@ -401,15 +401,17 @@ export function GradingView(props: Props) {
     <section className="editor" aria-label="Bewertung">
       <header className="editor-head">
         <h1 className="grow">Bewertung: {exam.name}</h1>
-        <button type="button" disabled={classes.length === 0} onClick={() => setPrinting(true)}>
-          Als PDF drucken …
-        </button>
-        <button type="button" onClick={props.onExport}>
-          Als Excel exportieren
-        </button>
-        <button type="button" className="ghost" onClick={props.onBack}>
-          Zurück zur Prüfung
-        </button>
+        <div className="head-actions">
+          <button type="button" disabled={classes.length === 0} onClick={() => setPrinting(true)}>
+            Als PDF drucken …
+          </button>
+          <button type="button" onClick={props.onExport}>
+            Als Excel exportieren
+          </button>
+          <button type="button" className="ghost" onClick={props.onBack}>
+            Zurück zur Prüfung
+          </button>
+        </div>
       </header>
 
       <div className="class-body exam-body">

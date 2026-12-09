@@ -102,38 +102,40 @@ export function ExamEditor(props: Props) {
           />
           <FieldMessage id="exam-name-error" message={nameError} />
         </div>
-        {!isNew && (
-          <>
-            <button type="button" className="ghost" onClick={props.onArchive}>
-              {props.archived ? "Aus dem Archiv holen" : "Archivieren"}
+        <div className="head-actions">
+          {!isNew && (
+            <>
+              <button type="button" className="ghost" onClick={props.onArchive}>
+                {props.archived ? "Aus dem Archiv holen" : "Archivieren"}
+              </button>
+              <button type="button" className="ghost" onClick={props.onDelete}>
+                Prüfung löschen
+              </button>
+              <button type="button" className="ghost" onClick={props.onDuplicate}>
+                Duplizieren
+              </button>
+              <button type="button" onClick={props.onGrade}>
+                Bewerten
+              </button>
+              <button type="button" onClick={props.onExport}>
+                Als Excel exportieren
+              </button>
+            </>
+          )}
+          {(isNew || dirty) && (
+            <button type="button" className="ghost" disabled={saving} onClick={props.onCancel}>
+              {isNew ? "Abbrechen" : "Änderungen verwerfen"}
             </button>
-            <button type="button" className="ghost" onClick={props.onDelete}>
-              Prüfung löschen
-            </button>
-            <button type="button" className="ghost" onClick={props.onDuplicate}>
-              Duplizieren
-            </button>
-            <button type="button" onClick={props.onGrade}>
-              Bewerten
-            </button>
-            <button type="button" onClick={props.onExport}>
-              Als Excel exportieren
-            </button>
-          </>
-        )}
-        {(isNew || dirty) && (
-          <button type="button" className="ghost" disabled={saving} onClick={props.onCancel}>
-            {isNew ? "Abbrechen" : "Änderungen verwerfen"}
+          )}
+          <button
+            type="button"
+            className="primary"
+            disabled={saving || (!dirty && !isNew)}
+            onClick={props.onSave}
+          >
+            {saving ? "Speichert …" : "Speichern"}
           </button>
-        )}
-        <button
-          type="button"
-          className="primary"
-          disabled={saving || (!dirty && !isNew)}
-          onClick={props.onSave}
-        >
-          {saving ? "Speichert …" : "Speichern"}
-        </button>
+        </div>
       </header>
 
       <div className="class-body exam-body">
