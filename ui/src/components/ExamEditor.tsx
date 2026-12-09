@@ -7,7 +7,19 @@
 // gespeichert werden muss. Fehlt ein Wert (noch nicht gerechnet), steht ein Strich.
 
 import type { Class, ClassGradeKey, Preview } from "../bindings";
-import { type ExamDraft, emptyItemDraft, formatAverage, formatPoints } from "../lib/exam";
+import {
+  type ExamDraft,
+  emptyItemDraft,
+  emptyVariantDraft,
+  formatAverage,
+  formatPoints,
+  optionalItems,
+  removeGroup,
+  removeItem,
+  sameRef,
+  setOptional,
+  type VariantDraft,
+} from "../lib/exam";
 import { classLabel } from "../lib/format";
 import { FieldMessage } from "./FieldMessage";
 
@@ -27,6 +39,8 @@ type Props = {
   /** Neue Prüfung abbrechen oder Änderungen an einer vorhandenen verwerfen. */
   onCancel: () => void;
   onDelete: () => void;
+  /** Kopie ohne Bewertung anlegen und öffnen. */
+  onDuplicate: () => void;
   /** Ob die Prüfung archiviert ist (bestimmt die Beschriftung des Knopfs). */
   archived: boolean;
   onArchive: () => void;
@@ -64,6 +78,9 @@ export function ExamEditor(props: Props) {
     onChange({ ...draft, groups: draft.groups.map((g, i) => (i === gi ? group : g)) });
   const setGrade = (ni: number, grade: ExamDraft["grades"][number]) =>
     onChange({ ...draft, grades: draft.grades.map((g, i) => (i === ni ? grade : g)) });
+  const setVariant = (vi: number, variant: VariantDraft) =>
+    onChange({ ...draft, variants: draft.variants.map((v, i) => (i === vi ? variant : v)) });
+  const optional = optionalItems(draft);
   const toggleClass = (id: string, on: boolean) =>
     onChange({
       ...draft,
@@ -92,6 +109,9 @@ export function ExamEditor(props: Props) {
             </button>
             <button type="button" className="ghost" onClick={props.onDelete}>
               Prüfung löschen
+            </button>
+            <button type="button" className="ghost" onClick={props.onDuplicate}>
+              Duplizieren
             </button>
             <button type="button" onClick={props.onGrade}>
               Bewerten
@@ -139,7 +159,8 @@ export function ExamEditor(props: Props) {
         <h2>Prüfungsschema</h2>
         <p className="muted hint">
           Gruppen mit Punkten. Ganze oder halbe Punkte, z. B. 2,5. Die Höchstpunktzahlen von Gruppe
-          und Prüfung werden berechnet.
+          und Prüfung werden berechnet. Ein optionaler Punkt (z. B. Rechtschreibung) kann bei
+          einzelnen Schülern entfallen; dafür gibt es unten eigene Bewertungsmatrizen.
         </p>
         {draft.groups.map((group, gi) => {
           const g = gi + 1;
@@ -162,9 +183,7 @@ export function ExamEditor(props: Props) {
                   type="button"
                   className="ghost"
                   aria-label={`Gruppe ${g} entfernen`}
-                  onClick={() =>
-                    onChange({ ...draft, groups: draft.groups.filter((_, i) => i !== gi) })
-                  }
+                  onClick={() => onChange(removeGroup(draft, gi))}
                 >
                   Entfernen
                 </button>
@@ -217,13 +236,20 @@ export function ExamEditor(props: Props) {
                         })
                       }
                     />
+                    <label className="check" title="Kann bei einzelnen Schülern entfallen">
+                      <input
+                        type="checkbox"
+                        aria-label={`Gruppe ${g} Punkt ${n} optional`}
+                        checked={item.optional}
+                        onChange={(e) => onChange(setOptional(draft, gi, ii, e.target.checked))}
+                      />
+                      optional
+                    </label>
                     <button
                       type="button"
                       className="ghost"
                       aria-label={`Gruppe ${g} Punkt ${n} entfernen`}
-                      onClick={() =>
-                        setGroup(gi, { ...group, items: group.items.filter((_, i) => i !== ii) })
-                      }
+                      onClick={() => onChange(removeItem(draft, gi, ii))}
                     >
                       Entfernen
                     </button>
@@ -355,6 +381,152 @@ export function ExamEditor(props: Props) {
               </p>
             ))}
           </section>
+        )}
+
+        {(optional.length > 0 || draft.variants.length > 0) && (
+          <>
+            <h2>Bewertungsmatrizen ohne optionale Punkte</h2>
+            <p className="muted hint">
+              Je Kombination entfallender Punkte, die vorkommt, eine eigene Matrix. Welche gilt,
+              wird in der Bewertung je Schüler gewählt; ohne Wahl zählen alle Punkte und die Matrix
+              oben.
+            </p>
+            {draft.variants.map((variant, vi) => {
+              const v = vi + 1;
+              const pv = preview?.variants[vi];
+              return (
+                // biome-ignore lint/suspicious/noArrayIndexKey: Varianten haben keine Kennung, nur eine Stelle
+                <section key={vi} className="group-card" aria-label={`Variante ${v}`}>
+                  <div className="row">
+                    <strong className="grow">
+                      {pv?.label ? `Variante ${v}: ${pv.label}` : `Variante ${v}`}
+                    </strong>
+                    <span className="muted points-sum">
+                      max. {pv ? formatPoints(pv.max_points) : dash}
+                    </span>
+                    <button
+                      type="button"
+                      className="ghost"
+                      aria-label={`Variante ${v} entfernen`}
+                      onClick={() =>
+                        onChange({
+                          ...draft,
+                          variants: draft.variants.filter((_, i) => i !== vi),
+                        })
+                      }
+                    >
+                      Entfernen
+                    </button>
+                  </div>
+                  <fieldset className="check-list" aria-label={`Variante ${v} entfällt`}>
+                    <span className="muted">Entfällt:</span>
+                    {optional.map(({ at, name }) => (
+                      <label key={`${at.group}:${at.item}`} className="check">
+                        <input
+                          type="checkbox"
+                          checked={variant.omitted.some((r) => sameRef(r, at))}
+                          onChange={(e) =>
+                            setVariant(vi, {
+                              ...variant,
+                              omitted: e.target.checked
+                                ? [...variant.omitted, at]
+                                : variant.omitted.filter((r) => !sameRef(r, at)),
+                            })
+                          }
+                        />
+                        {name}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <table className="grade-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Note</th>
+                        <th scope="col">ab</th>
+                        <th scope="col">bis</th>
+                        <th scope="col">
+                          <span className="visually-hidden">Aktion</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {variant.grades.map((grade, ni) => {
+                        const n = ni + 1;
+                        const to = pv?.grade_to_points[ni];
+                        const setRow = (next: typeof grade) =>
+                          setVariant(vi, {
+                            ...variant,
+                            grades: variant.grades.map((x, i) => (i === ni ? next : x)),
+                          });
+                        return (
+                          // biome-ignore lint/suspicious/noArrayIndexKey: Noten haben keine Kennung, nur eine Stelle
+                          <tr key={ni}>
+                            <td>
+                              <input
+                                aria-label={`Variante ${v} Note ${n} Name`}
+                                value={grade.name}
+                                onChange={(e) => setRow({ ...grade, name: e.target.value })}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                className="points-input"
+                                inputMode="decimal"
+                                aria-label={`Variante ${v} Note ${n} ab`}
+                                value={grade.from}
+                                onChange={(e) => setRow({ ...grade, from: e.target.value })}
+                              />
+                            </td>
+                            <td className="muted">{to != null ? formatPoints(to) : dash}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="ghost"
+                                aria-label={`Variante ${v} Note ${n} entfernen`}
+                                onClick={() =>
+                                  setVariant(vi, {
+                                    ...variant,
+                                    grades: variant.grades.filter((_, i) => i !== ni),
+                                  })
+                                }
+                              >
+                                Entfernen
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  <button
+                    type="button"
+                    className="ghost"
+                    aria-label={`Note zu Variante ${v} hinzufügen`}
+                    onClick={() =>
+                      setVariant(vi, {
+                        ...variant,
+                        grades: [...variant.grades, { name: "", from: "" }],
+                      })
+                    }
+                  >
+                    + Note
+                  </button>
+                </section>
+              );
+            })}
+            <div className="row">
+              <button
+                type="button"
+                disabled={optional.length === 0}
+                onClick={() =>
+                  onChange({ ...draft, variants: [...draft.variants, emptyVariantDraft(draft)] })
+                }
+              >
+                Variante hinzufügen
+              </button>
+            </div>
+            <Messages id="variants-error" messages={fieldMessages("variants")} />
+          </>
         )}
 
         {!isNew && (

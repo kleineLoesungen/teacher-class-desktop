@@ -20,6 +20,7 @@ use teacher_class_core::class::{self, Class, ClassInput};
 use teacher_class_core::exam::{self, Exam, ExamInput, Preview};
 use teacher_class_core::grading::{
     self, ClassGradeKey, GradeKey, RemarkInput, ScoreInput, StudentResult, SuggestInput,
+    VariantChoice,
 };
 use teacher_class_core::student::{self, Student, StudentInput};
 use teacher_class_core::template::TemplateList;
@@ -28,7 +29,7 @@ use teacher_class_core::{export, export_pdf};
 use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
 // --- Klassen ---------------------------------------------------------------
@@ -138,6 +139,12 @@ pub async fn exam_archive(state: State<'_, AppState>, id: Uuid, archived: bool) 
     state.with(|app| exam::set_archived(app.conn(), id, archived))
 }
 
+/// Kopie der Prüfung `id` ohne Bewertung, mit „ (Kopie)“ im Namen.
+#[tauri::command]
+pub async fn exam_duplicate(state: State<'_, AppState>, id: Uuid) -> ApiResult<Exam> {
+    state.with(|app| exam::duplicate(app.conn(), id))
+}
+
 #[tauri::command]
 pub async fn exam_delete(state: State<'_, AppState>, id: Uuid) -> ApiResult<()> {
     state.with(|app| exam::delete(app.conn(), id))
@@ -218,7 +225,20 @@ pub async fn exam_remark(
     state.with(|app| grading::set_remark(app.conn(), id, input))
 }
 
-/// Textvorschläge aus den Texten anderer Schüler derselben Prüfung.
+/// Legt fest, welche Notenschlüssel-Variante für einen Schüler gilt (leer: alle
+/// Punkte zählen), und liefert dessen Bewertung. Fehler tragen `fields` für
+/// `variant`.
+#[tauri::command]
+pub async fn exam_variant(
+    state: State<'_, AppState>,
+    id: Uuid,
+    input: VariantChoice,
+) -> ApiResult<StudentResult> {
+    state.with(|app| grading::set_variant(app.conn(), id, input))
+}
+
+/// Textvorschläge aus den Texten anderer Schüler derselben Prüfung und der
+/// Prüfungen, aus denen sie kopiert wurde.
 #[tauri::command]
 pub async fn exam_suggest(
     state: State<'_, AppState>,
@@ -292,6 +312,16 @@ pub async fn db_create(state: State<'_, AppState>, path: String) -> ApiResult<()
 #[tauri::command]
 pub async fn db_reset(state: State<'_, AppState>) -> ApiResult<()> {
     state.switch(App::use_default_database)
+}
+
+/// Zeigt die Datenbankdatei im Dateimanager des Systems (Finder, Explorer, …),
+/// mit der Datei ausgewählt. Der Pfad kommt aus core, nicht aus dem Webview:
+/// Die Oberfläche kann so keinen beliebigen Ort öffnen lassen.
+#[tauri::command]
+pub async fn db_reveal(state: State<'_, AppState>) -> ApiResult<()> {
+    let file = state.with(|app| Ok(app.paths().db_file()))?;
+    tauri_plugin_opener::reveal_item_in_dir(&file)
+        .map_err(|err| ApiError::internal(format!("{}: {err}", file.display())))
 }
 
 // --- Über die Anwendung ----------------------------------------------------

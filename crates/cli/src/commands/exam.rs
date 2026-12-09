@@ -1,7 +1,11 @@
 use anyhow::Result;
 use teacher_class_core::App;
-use teacher_class_core::exam::{self, ExamInput, GradeInput, GroupInput, ItemInput};
-use teacher_class_core::grading::{self, RemarkInput, ScoreInput, SuggestInput, SuggestKind};
+use teacher_class_core::exam::{
+    self, ExamInput, GradeInput, GroupInput, ItemInput, ItemRef, VariantInput,
+};
+use teacher_class_core::grading::{
+    self, RemarkInput, ScoreInput, SuggestInput, SuggestKind, VariantChoice,
+};
 use teacher_class_core::{class, export, export_pdf, student};
 
 use super::confirm::confirm;
@@ -16,6 +20,7 @@ pub fn run(cmd: ExamCommand, app: &App, out: &Out) -> Result<()> {
             group,
             grade,
             notes,
+            variant,
         } => {
             let class_ids = class_ids
                 .iter()
@@ -29,11 +34,54 @@ pub fn run(cmd: ExamCommand, app: &App, out: &Out) -> Result<()> {
                     groups: group,
                     grades: grade,
                     with_notes: notes,
+                    variants: variant,
                 },
             )?;
             out.done(
                 format!("Angelegt: {}  {}", Out::short_id(created.id), created.name),
                 &created,
+            );
+            Ok(())
+        }
+
+        ExamCommand::Duplicate { id } => {
+            let id = exam::resolve_id(app.conn(), &id)?;
+            let copy = exam::duplicate(app.conn(), id)?;
+            out.done(
+                format!("Kopiert: {}  {}", Out::short_id(copy.id), copy.name),
+                &copy,
+            );
+            Ok(())
+        }
+
+        ExamCommand::Variant {
+            id,
+            student: student_id,
+            omitted,
+        } => {
+            let exam_id = exam::resolve_id(app.conn(), &id)?;
+            let student_id = student::resolve_id(app.conn(), &student_id)?;
+            let result = grading::set_variant(
+                app.conn(),
+                exam_id,
+                VariantChoice {
+                    student_id,
+                    omitted,
+                },
+            )?;
+            let exam = exam::get(app.conn(), exam_id)?;
+            let label = result
+                .variant
+                .and_then(|i| exam.variants.get(i as usize))
+                .map_or("alle Punkte zählen", |v| v.label.as_str());
+            out.done(
+                format!(
+                    "Notenschlüssel: {}  {}, Note {}",
+                    result.student.label(),
+                    label,
+                    result.grade.as_deref().unwrap_or("–")
+                ),
+                &result,
             );
             Ok(())
         }
@@ -238,10 +286,17 @@ pub fn parse_group(text: &str) -> Result<GroupInput, String> {
             let (name, max) = head
                 .rsplit_once('=')
                 .ok_or_else(|| format!("„{}\u{201c}: erwartet Punkt=Höchstpunkte", head.trim()))?;
+            // `2*`: optional.
+            let max = max.trim();
+            let (max, optional) = match max.strip_suffix('*') {
+                Some(rest) => (rest, true),
+                None => (max, false),
+            };
             Ok(ItemInput {
                 name: name.trim().to_string(),
                 description: description.trim().to_string(),
                 max_points: parse_points(max)?,
+                optional,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -259,5 +314,34 @@ pub fn parse_grade(text: &str) -> Result<GradeInput, String> {
     Ok(GradeInput {
         name: name.trim().to_string(),
         from_points: parse_points(from)?,
+    })
+}
+
+/// `2.1` → zweite Gruppe, erster Punkt (auf der Kommandozeile ab 1, in core ab 0).
+pub fn parse_item_ref(text: &str) -> Result<ItemRef, String> {
+    let wrong = || format!("„{}\u{201c}: erwartet Gruppe.Punkt, z. B. 2.1", text.trim());
+    let (group, item) = text.trim().split_once('.').ok_or_else(wrong)?;
+    let number = |s: &str| s.trim().parse::<u32>().ok().filter(|n| *n >= 1);
+    Ok(ItemRef {
+        group: number(group).ok_or_else(wrong)? - 1,
+        item: number(item).ok_or_else(wrong)? - 1,
+    })
+}
+
+/// `2.1,2.2: 6=0 3=8 1=14` → Variante ohne die Punkte 2.1 und 2.2 mit drei Noten.
+pub fn parse_variant(text: &str) -> Result<VariantInput, String> {
+    let (refs, grades) = text
+        .split_once(':')
+        .ok_or("erwartet „Gruppe.Punkt,…: Note=ab Note=ab“, z. B. „2.1: 6=0 1=15“")?;
+    Ok(VariantInput {
+        omitted: refs
+            .split(',')
+            .filter(|s| !s.trim().is_empty())
+            .map(parse_item_ref)
+            .collect::<Result<_, _>>()?,
+        grades: grades
+            .split_whitespace()
+            .map(parse_grade)
+            .collect::<Result<_, _>>()?,
     })
 }

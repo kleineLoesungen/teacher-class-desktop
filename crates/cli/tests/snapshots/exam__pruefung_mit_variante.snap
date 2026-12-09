@@ -1,0 +1,25 @@
+---
+source: crates/cli/tests/exam.rs
+expression: text
+---
+Aufsatz  ([id])
+Klassen: 7a (2025)
+Begründungen: nein
+
+Prüfungsschema
+  1. Inhalt  (max. 16)
+    1. Aufgabe           16
+  2. Sprache  (max. 4)
+    1. Rechtschreibung   2  (optional)
+    2. Ausdruck          2  (optional)
+  Gesamt: 20
+
+Bewertungsmatrix
+  NOTE             AB     BIS
+  6                 0    16.5
+  1                17      20
+
+Bewertungsmatrix ohne Rechtschreibung  (2.1, max. 18)
+  NOTE             AB     BIS
+  6                 0    14.5
+  1                15      18

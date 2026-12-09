@@ -241,6 +241,14 @@ const STUDENT: &[Field] = &[
     ("nachname", "Nachname"),
     ("vorname", "Vorname"),
     ("gesamtpunkte", "Gesamtpunkte des Schülers"),
+    (
+        "schueler_max_punkte",
+        "Höchstpunktzahl für diesen Schüler, ohne entfallende Punkte",
+    ),
+    (
+        "wertung",
+        "Notenschlüssel des Schülers, z. B. „ohne Rechtschreibung“; leer, wenn alle Punkte zählen",
+    ),
     ("note", "Note; leer, solange nichts bewertet ist"),
     (
         "abschluss_satz",
@@ -258,8 +266,15 @@ const ITEM: &[Field] = &[
         "beschreibung",
         "Beschreibung; leer, wenn keine eingetragen ist",
     ),
-    ("punkte", "erreichte Punkte; leer, wenn nicht bewertet"),
+    (
+        "punkte",
+        "erreichte Punkte; leer, wenn nicht bewertet; „entfällt“, wenn der Punkt für den Schüler entfällt",
+    ),
     ("max_punkte", "Höchstpunktzahl des Punktes"),
+    (
+        "entfaellt",
+        "„ja“, wenn der Punkt für den Schüler entfällt, sonst leer",
+    ),
     (
         "begruendung",
         "Begründung; leer, wenn keine eingetragen ist",
@@ -827,6 +842,10 @@ Schüler/in: {{schueler}}
 
 Klasse: {{klasse}}
 
+{{#wenn wertung}}
+Notenschlüssel: {{wertung}}
+{{/wenn}}
+
 {{#wenn begruendungen}}
 | Aufgabe | Beschreibung | Punkte | Max. | Begründung |
 |:--------|:-------------|:------:|:----:|:-----------|
@@ -836,7 +855,7 @@ Klasse: {{klasse}}
 | {{name}} | {{beschreibung}} | {{punkte}} | {{max_punkte}} | {{begruendung}} |
 {{/aufgaben}}
 {{/gruppen}}
-| **Gesamtpunkte** | | **{{gesamtpunkte}}** | **{{max_punkte}}** | |
+| **Gesamtpunkte** | | **{{gesamtpunkte}}** | **{{schueler_max_punkte}}** | |
 | **Note** | | **{{note}}** | | |
 {{#sonst}}
 | Aufgabe | Beschreibung | Punkte | Max. |
@@ -847,7 +866,7 @@ Klasse: {{klasse}}
 | {{name}} | {{beschreibung}} | {{punkte}} | {{max_punkte}} |
 {{/aufgaben}}
 {{/gruppen}}
-| **Gesamtpunkte** | | **{{gesamtpunkte}}** | **{{max_punkte}}** |
+| **Gesamtpunkte** | | **{{gesamtpunkte}}** | **{{schueler_max_punkte}}** |
 | **Note** | | **{{note}}** | |
 {{/wenn}}
 

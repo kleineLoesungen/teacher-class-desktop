@@ -26,6 +26,7 @@ import type {
   StudentResult,
   SuggestInput,
   TemplateList,
+  VariantChoice,
 } from "./bindings";
 import { ClassEditor } from "./components/ClassEditor";
 import { ClassList } from "./components/ClassList";
@@ -411,6 +412,18 @@ export function App() {
     }
   }
 
+  async function chooseVariant(input: VariantChoice) {
+    if (examSelection.kind !== "exam") return;
+    try {
+      const updated = await api.exams.variant(examSelection.id, input);
+      setResults((all) => all.map((r) => (r.student.id === updated.student.id ? updated : r)));
+      if (grading) setGradeKey(await api.exams.gradeKey(examSelection.id, grading.classId));
+      setFieldError(null);
+    } catch (raw) {
+      fail(raw);
+    }
+  }
+
   /** Vorschläge sind eine Hilfe: ein Fehler soll das Tippen nicht stören. */
   async function suggestTexts(input: SuggestInput): Promise<string[]> {
     if (examSelection.kind !== "exam") return [];
@@ -438,6 +451,20 @@ export function App() {
     try {
       await api.exams.archive(examSelection.id, archived);
       await reloadExams();
+    } catch (raw) {
+      fail(raw);
+    }
+  }
+
+  /** Speichert zuerst, legt die Kopie an und öffnet sie. */
+  async function duplicateExam() {
+    if (examSelection.kind !== "exam") return;
+    if (examDirty && !(await saveExam())) return;
+    try {
+      const copy = await api.exams.duplicate(examSelection.id);
+      await reloadExams();
+      openExam({ kind: "exam", id: copy.id }, draftFromExam(copy));
+      setNotice(`Kopiert: ${copy.name}`);
     } catch (raw) {
       fail(raw);
     }
@@ -545,6 +572,15 @@ export function App() {
     setNotice(null);
     setDialog(null);
     await start();
+  }
+
+  /** Der Ordner mit der Datenbank im Dateimanager; den Pfad kennt Rust. */
+  async function revealDatabase() {
+    try {
+      await api.db.reveal();
+    } catch (raw) {
+      fail(raw);
+    }
   }
 
   // --- Tastatur ------------------------------------------------------------
@@ -673,6 +709,7 @@ export function App() {
               }}
               onScore={(input) => void scoreStudent(input)}
               onRemark={(input) => void remarkStudent(input)}
+              onVariant={(input) => void chooseVariant(input)}
               onSuggest={suggestTexts}
               onBack={() => {
                 setGrading(null);
@@ -699,6 +736,7 @@ export function App() {
               onSave={() => void saveExam()}
               onCancel={cancelExam}
               onDelete={() => setDialog("delete-exam")}
+              onDuplicate={() => void duplicateExam()}
               archived={gradingExam?.archived ?? false}
               onArchive={() => void archiveExam(!gradingExam?.archived)}
               onExport={() => void exportExam()}
@@ -742,6 +780,7 @@ export function App() {
           onUseDatabase={() => void changeDatabase("use")}
           onCreateDatabase={() => void changeDatabase("create")}
           onResetDatabase={() => void changeDatabase("reset")}
+          onRevealDatabase={() => void revealDatabase()}
           onClose={() => {
             setFieldError(null);
             setDialog(null);

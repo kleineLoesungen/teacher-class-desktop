@@ -260,6 +260,10 @@ Text ──marked──▶ HTML ──DOMPurify──▶ sicheres HTML ──▶
 * **WAL**, damit Desktop-Anwendung und Kommandozeile gleichzeitig laufen.
 * **`STRICT`-Tabellen.**
 * **Migrationen als nummerierte `.sql`-Dateien**, per `include_str!` im Binary.
+  Bevor eine vorhandene Datenbank auf einen neueren Stand gebracht wird, legt
+  `db::open` daneben eine Sicherung an (`<Datei>.v<alter Stand>.bak`, per
+  `VACUUM INTO`); misslingt sie, wird nicht migriert. Eine vorhandene Sicherung
+  wird nie überschrieben.
 * **UUIDv7 als Schlüssel** — siehe CLAUDE.md, „Kurzkennungen".
 * **Kein SQL aus dem Webview.** `tauri-plugin-sql` wäre bequem und würde die
   Prüfung in `core` umgehen.

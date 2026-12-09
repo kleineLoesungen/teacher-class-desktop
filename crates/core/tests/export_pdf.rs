@@ -45,6 +45,7 @@ fn beispiel(class_ids: Vec<uuid::Uuid>) -> ExamInput {
             },
         ],
         with_notes: true,
+        variants: Vec::new(),
     }
 }
 

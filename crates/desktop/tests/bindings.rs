@@ -13,11 +13,12 @@
 
 use teacher_class_core::class::{Class, ClassInput};
 use teacher_class_core::exam::{
-    Exam, ExamInput, Grade, GradeInput, Group, GroupInput, Item, ItemInput, Preview,
+    Exam, ExamInput, Grade, GradeInput, Group, GroupInput, Item, ItemInput, ItemRef, Preview,
+    Variant, VariantInput, VariantPreview,
 };
 use teacher_class_core::grading::{
     ClassGradeKey, GradeCount, GradeKey, GroupResult, RemarkInput, Score, ScoreInput,
-    StudentResult, SuggestInput, SuggestKind,
+    StudentResult, SuggestInput, SuggestKind, VariantChoice,
 };
 use teacher_class_core::student::{Student, StudentInput};
 use teacher_class_core::template::{Kind as TemplateKind, TemplateInfo, TemplateList};
@@ -57,6 +58,7 @@ fn generate() -> String {
         decl::<GroupResult>(&cfg),
         decl::<Item>(&cfg),
         decl::<ItemInput>(&cfg),
+        decl::<ItemRef>(&cfg),
         decl::<Preview>(&cfg),
         decl::<Score>(&cfg),
         decl::<ScoreInput>(&cfg),
@@ -73,6 +75,10 @@ fn generate() -> String {
         decl::<TemplateKind>(&cfg),
         decl::<TemplateList>(&cfg),
         decl::<Theme>(&cfg),
+        decl::<Variant>(&cfg),
+        decl::<VariantChoice>(&cfg),
+        decl::<VariantInput>(&cfg),
+        decl::<VariantPreview>(&cfg),
     ];
 
     let mut out = String::from(

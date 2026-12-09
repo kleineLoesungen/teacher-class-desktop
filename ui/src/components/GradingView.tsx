@@ -17,6 +17,7 @@ import type {
   SuggestInput,
   SuggestKind,
   TemplateInfo,
+  VariantChoice,
 } from "../bindings";
 import { formatAverage, formatPoints, parsePoints } from "../lib/exam";
 import { classLabel } from "../lib/format";
@@ -38,6 +39,8 @@ type Props = {
   onScore: (input: ScoreInput) => void;
   /** Setzt den Abschluss-Satz; leer löscht ihn. */
   onRemark: (input: RemarkInput) => void;
+  /** Wählt die Notenschlüssel-Variante eines Schülers (leer: alle Punkte zählen). */
+  onVariant: (input: VariantChoice) => void;
   /** Texte anderer Schüler derselben Prüfung, die zur Eingabe passen. */
   onSuggest: (input: SuggestInput) => Promise<string[]>;
   onBack: () => void;
@@ -174,6 +177,7 @@ function StudentTile({
   messages,
   onScore,
   onRemark,
+  onVariant,
   onSuggest,
 }: {
   exam: Exam;
@@ -181,6 +185,7 @@ function StudentTile({
   messages: (field: string) => string[];
   onScore: (input: ScoreInput) => void;
   onRemark: (input: RemarkInput) => void;
+  onVariant: (input: VariantChoice) => void;
   onSuggest: (input: SuggestInput) => Promise<string[]>;
 }) {
   const [remark, setRemark] = useState(result.remark);
@@ -228,6 +233,7 @@ function StudentTile({
     ...messages("points"),
     ...messages("note"),
     ...messages("remark"),
+    ...messages("variant"),
   ];
 
   return (
@@ -244,21 +250,46 @@ function StudentTile({
           ))}
         </div>
       )}
+      {exam.variants.length > 0 && (
+        <label className="row variant-pick">
+          <span>Notenschlüssel</span>
+          <select
+            value={result.variant ?? -1}
+            onChange={(e) => {
+              const index = Number(e.target.value);
+              onVariant({
+                student_id: result.student.id,
+                omitted: exam.variants[index]?.omitted ?? [],
+              });
+            }}
+          >
+            <option value={-1}>Alle Punkte zählen</option>
+            {exam.variants.map((v, i) => (
+              <option key={v.label} value={i}>
+                {v.label} (max. {formatPoints(v.max_points)})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {exam.groups.map((group, gi) => {
         const g = gi + 1;
+        // Ohne entfallende Punkte; gerechnet hat Rust.
+        const groupMax = result.groups[gi]?.max_points ?? group.max_points;
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: Gruppen haben keine Kennung, nur eine Stelle
           <div key={gi} className="group-card">
             <div className="row group-head">
               <strong className="grow">{group.name}</strong>
               <span className="muted points-sum">
-                {formatPoints(result.groups[gi]?.points ?? 0)} / {formatPoints(group.max_points)}
+                {formatPoints(result.groups[gi]?.points ?? 0)} / {formatPoints(groupMax)}
               </span>
             </div>
-            <Progress value={result.groups[gi]?.points ?? 0} max={group.max_points} />
+            <Progress value={result.groups[gi]?.points ?? 0} max={groupMax} />
             {group.items.map((item, ii) => {
               const n = ii + 1;
               const draft = draftFor(gi, ii);
+              const omitted = result.groups[gi]?.scores[ii]?.omitted ?? false;
               return (
                 // biome-ignore lint/suspicious/noArrayIndexKey: Punkte haben keine Kennung, nur eine Stelle
                 <div key={ii} className="criterion">
@@ -272,7 +303,9 @@ function StudentTile({
                       inputMode="decimal"
                       aria-label={`Gruppe ${g} Punkt ${n} Punkte`}
                       placeholder="–"
-                      value={draft.points}
+                      disabled={omitted}
+                      title={omitted ? "entfällt bei diesem Schüler" : undefined}
+                      value={omitted ? "entfällt" : draft.points}
                       onChange={(e) => change(gi, ii, { points: e.target.value })}
                       onBlur={() => commit(gi, ii)}
                     />
@@ -312,7 +345,7 @@ function StudentTile({
       </div>
       <p className="tile-total">
         <strong>
-          Gesamt: {formatPoints(result.total)} / {formatPoints(exam.max_points)}
+          Gesamt: {formatPoints(result.total)} / {formatPoints(result.max_points)}
         </strong>
         <strong className="grade-badge">Note: {result.grade ?? "–"}</strong>
       </p>
@@ -430,6 +463,7 @@ export function GradingView(props: Props) {
                     messages={props.messages}
                     onScore={props.onScore}
                     onRemark={props.onRemark}
+                    onVariant={props.onVariant}
                     onSuggest={props.onSuggest}
                   />
                   {next && (

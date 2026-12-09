@@ -43,8 +43,23 @@ Ausführlich im README („Was die App kann"). Was beim Ändern zählt:
   nicht nach. Ein Punkt hat eine optionale `description`. Dazu je Schüler ein
   **Abschluss-Satz** (`grading::set_remark`, Tabelle `exam_remarks`, auch ohne
   `with_notes`), und `grading::suggest` liefert Textvorschläge aus den Texten
-  anderer Schüler derselben Prüfung — gesucht wird in `core`, nicht in der
-  Oberfläche.
+  anderer Schüler derselben Prüfung und ihrer Vorlagen (`exam::sources`) —
+  gesucht wird in `core`, nicht in der Oberfläche.
+* **Optionale Punkte und Varianten** (`exam.rs`, `grading.rs`): Ein Punkt kann
+  `optional` sein. Eine **Variante** (`Exam::variants`) ist eine Kombination
+  entfallender optionaler Punkte (`ItemRef`, Gruppe und Punkt nullbasiert) mit
+  eigener Matrix; Bezeichnung („ohne …“), Gesamtpunktzahl und „bis“ berechnet
+  `core`. Jede Kombination höchstens einmal, nie leer; eine Kombination ohne
+  Variante gibt es nicht. Je Schüler gilt eine Variante oder keine
+  (`grading::set_variant`, Tabelle `exam_student_variants`, Kombination als Text
+  `"0:2,1:0"`). Entfallende Punkte bleiben gespeichert, zählen aber nicht, und
+  `grading::set` lehnt neue ab. `prune` löscht die Wahl, wenn die Kombination
+  wegfällt. Excel: je Variante eine Matrix auf „Bewertung“, „entfällt“ in den
+  Zellen, Spalte „Notenschlüssel“ hinter dem Abschluss-Satz (die Notenspalte
+  wandert nicht).
+* **Duplizieren** (`exam::duplicate`): alles außer der Bewertung, Name mit
+  „ (Kopie)“ (gekürzt auf `NAME_MAX`), `source_id` zeigt auf die Vorlage
+  (`ON DELETE SET NULL`).
 * **Excel-Export** (`crates/core/src/export.rs`) schreibt **Formeln** für alles
   Gerechnete und die eingetragenen Punkte als Werte: Blatt „Bewertung“ und ein
   Blatt je Klasse: als Matrix, bei `with_notes` als **Kacheln** (je Schüler ein
@@ -83,6 +98,16 @@ Ausführlich im README („Was die App kann"). Was beim Ändern zählt:
 * **Speichern-Dialog:** `tauri-plugin-dialog` (`dialog:allow-save` und
   `dialog:allow-open`) liefert den Pfad, `exam_export` schreibt die Datei. Kein
   `tauri-plugin-fs`.
+* **Sicherung vor der Migration** (`db.rs`): Hat eine vorhandene Datenbank
+  einen älteren Stand als `SCHEMA_VERSION`, schreibt `db::open` zuerst
+  `<Datei>.v<Stand>.bak` (`VACUUM INTO`), nie über eine vorhandene. Scheitert
+  das, wird nicht migriert. Es gibt produktive Datenbanken — eine Migration ist
+  **additiv** (neue Spalten mit Vorgabe, neue Tabellen), und
+  `crates/core/tests/database.rs` prüft an einer Datenbank im alten Stand, dass
+  alles erhalten bleibt.
+* **Ordner zeigen:** `db_reveal` zeigt die Datenbankdatei im Dateimanager
+  (`tauri_plugin_opener::reveal_item_in_dir` in Rust, Pfad aus `core` — das
+  Webview nennt keinen Pfad, darum keine Berechtigung in `capabilities/`).
 * **Speicherort der Datenbank:** `Config::db_file` (leer = Standardort,
   `Paths::default_db_file`). Gesetzt wird er **nur** über `App::use_database`,
   `create_database` und `use_default_database` (CLI `db use|create|reset`,
@@ -131,7 +156,7 @@ Nur dort. npm-Versionen stehen **exakt** (ohne `^`) in `package.json`.
 | **zip** (nur Tests) | **9.2** | Liest die erzeugte `.xlsx`, um Formeln als Text zu prüfen. |
 | **ts-rs** | **12** | Erzeugt `ui/src/bindings.ts`. Die API hat sich zwischen 10, 11 und 12 geändert (`Config`-Argument). |
 | **mermaid** | **12.2** | Lädt nach (`import("mermaid")`). Die alte `mermaid.init()`/`contentLoaded`-API existiert nicht mehr — `parse` und `render` benutzen. |
-| **DOMPurify** | **3.4.17** | Darunter liegen gemeldete XSS-Lücken. Diese Kiste ist die einzige Bereinigung zwischen Benutzertext und Webview — hier ist „alte Fassung" kein Schönheitsfehler. |
+| **DOMPurify** | **3.5.1** | Darunter liegen gemeldete XSS-Lücken (zuletzt GHSA-qm7q-q8h9-jg8q, behoben in 3.5.1). Diese Kiste ist die einzige Bereinigung zwischen Benutzertext und Webview — hier ist „alte Fassung" kein Schönheitsfehler. |
 | **React** | **19** | `ReactDOM.render` gibt es nicht mehr — `createRoot`. |
 | **TypeScript** | **7** | Der native Compiler. `tsc --noEmit` prüft nur, gebaut wird von Vite. |
 | **Vite** / **Vitest** | **8** / **5** | Test-Einstellungen stehen in `vite.config.ts` unter `test`. |
@@ -478,13 +503,15 @@ Bitte nicht „nachrüsten":
 | `crates/core/tests/class.rs` | Die fachlichen Regeln für Klassen und Schüler. **Hier liegt der Schwerpunkt.** |
 | `crates/core/tests/exam.rs` | Prüfungen: Halbpunkte, Matrix („bis“ berechnet, niedrigste Note bei 0), Ersetzen als Ganzes |
 | `crates/core/tests/grading.rs` | Bewertung: Halbpunkte, Bereich, Note an der Grenze, Begründung nur mit `with_notes`, Aufräumen beim Ändern der Prüfung |
+| `crates/core/tests/varianten.rs` | Optionale Punkte, Varianten (Prüfung, Wahl je Schüler, Note, Aufräumen, Entwurf), Duplikat samt Vorschlägen aus der Vorlage, Excel und PDF |
+| `crates/core/tests/database.rs` | Datenbank öffnen, Speicherort, **Aktualisieren einer alten Datenbank ohne Datenverlust** und die Sicherung davor |
 | `crates/core/tests/export.rs` | Excel-Datei: Blätter, Reihenfolge, Formeln **als Text** (gerechnet wird nicht) |
 | `crates/core/tests/export_pdf.rs` | PDF: Seite je Schüler, Texte im Inhaltsstrom, Folgeseiten, Pfad- und Klassenprüfung; Vorlagen: Platzhalter, Fehler mit Zeile, CSS, Logo, Standard immer verwendbar |
 | `crates/core/tests/template.rs` | Vorlagenordner neben der Datenbank, Standarddateien nie überschrieben, `placeholder.md`, Dateinamen |
 | `crates/core/tests/config.rs` | Einstellungen lesen, schreiben, ablehnen |
 | `crates/core/tests/layering.rs` | Der Schichtwächter — Rust **und** TypeScript, dazu der Plattform-Wächter |
 | `crates/cli/tests/cli.rs` | Ausgabeformat, Rückgabewerte, Schnappschüsse (Klassen, Schüler) |
-| `crates/cli/tests/exam.rs` | Dasselbe für `exam add/list/show/rm/export` |
+| `crates/cli/tests/exam.rs` | Dasselbe für `exam add/list/show/rm/export/duplicate/variant` |
 | `crates/desktop/tests/ipc_contract.rs` | Befehle über `tauri::test` ohne Fenster; Befehlsliste Rust ↔ api.ts |
 | `crates/desktop/tests/bindings.rs` | `ui/src/bindings.ts` ist aktuell |
 | `ui/src/App.test.tsx` | Oberfläche durchklicken, Rust durch `mockIPC` ersetzt |

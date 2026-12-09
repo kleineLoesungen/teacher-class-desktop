@@ -12,7 +12,12 @@
 //! * Zusätzlich gibt es je Schüler einen **Abschluss-Satz** ([`set_remark`]),
 //!   unabhängig von `with_notes`.
 //! * [`suggest`] schlägt beim Tippen Texte vor, die bei anderen Schülern
-//!   derselben Prüfung schon stehen.
+//!   derselben Prüfung schon stehen — und in den Prüfungen, aus denen sie
+//!   kopiert wurde.
+//! * Je Schüler gilt eine **Variante** der Prüfung ([`set_variant`]): Die
+//!   entfallenden optionalen Punkte zählen nicht, die Note kommt aus der Matrix
+//!   der Variante. Ohne Wahl zählen alle Punkte. Eingetragene Punkte eines
+//!   entfallenden Punktes bleiben gespeichert, zählen aber nicht.
 //!
 //! Wird die Prüfung geändert, bleiben die Einträge, soweit sie noch passen
 //! ([`prune`]).
@@ -25,7 +30,7 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::error::{Error, Result, Validator};
-use crate::exam::{self, Exam, from_half, to_half};
+use crate::exam::{self, Exam, ItemRef, from_half, omitted_key, parse_omitted, to_half};
 use crate::student::{self, Student};
 
 /// Längste Begründung.
@@ -40,6 +45,8 @@ pub struct Score {
     pub points: Option<f64>,
     /// Begründung, leer = keine.
     pub note: String,
+    /// Entfällt bei diesem Schüler (Variante); die Punkte zählen dann nicht.
+    pub omitted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -48,6 +55,9 @@ pub struct GroupResult {
     pub scores: Vec<Score>,
     /// Summe der eingetragenen Punkte. Berechnet.
     pub points: f64,
+    /// Höchstpunktzahl der Gruppe für diesen Schüler, ohne entfallende Punkte.
+    /// Berechnet.
+    pub max_points: f64,
 }
 
 /// Die Bewertung eines Schülers.
@@ -62,6 +72,10 @@ pub struct StudentResult {
     pub grade: Option<String>,
     /// Abschluss-Satz, leer = keiner.
     pub remark: String,
+    /// Stelle der Variante in `Exam::variants`; `None`: alle Punkte zählen.
+    pub variant: Option<u32>,
+    /// Höchstpunktzahl für diesen Schüler, ohne entfallende Punkte. Berechnet.
+    pub max_points: f64,
 }
 
 // --- Eingabe ---------------------------------------------------------------
@@ -86,6 +100,16 @@ pub struct RemarkInput {
     pub student_id: Uuid,
     #[serde(default)]
     pub text: String,
+}
+
+/// Welche Variante für einen Schüler gilt, ungeprüft.
+#[derive(Debug, Clone, Default, Deserialize, TS)]
+pub struct VariantChoice {
+    pub student_id: Uuid,
+    /// Die entfallenden Punkte, wie in einer Variante der Prüfung. Leer: alle
+    /// Punkte zählen.
+    #[serde(default)]
+    pub omitted: Vec<ItemRef>,
 }
 
 /// Wofür ein Vorschlag gedacht ist.
@@ -154,44 +178,95 @@ fn load_remarks(conn: &Connection, exam_id: Uuid) -> Result<HashMap<String, Stri
     Ok(map)
 }
 
-fn compute(
-    exam: &Exam,
-    student: Student,
-    stored: &HashMap<Key, Stored>,
-    remarks: &HashMap<String, String>,
-) -> StudentResult {
+/// Die gewählten Kombinationen je Schüler (Schüler-ID → entfallende Punkte).
+fn load_choices(conn: &Connection, exam_id: Uuid) -> Result<HashMap<String, Vec<ItemRef>>> {
+    let mut stmt =
+        conn.prepare("SELECT student_id, omitted FROM exam_student_variants WHERE exam_id = ?1")?;
+    let rows = stmt.query_map([exam_id.to_string()], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut map = HashMap::new();
+    for row in rows {
+        let (student, key) = row?;
+        map.insert(student, parse_omitted(&key));
+    }
+    Ok(map)
+}
+
+/// Alles, was zur Berechnung einer Bewertung gelesen wird.
+struct Loaded {
+    stored: HashMap<Key, Stored>,
+    remarks: HashMap<String, String>,
+    choices: HashMap<String, Vec<ItemRef>>,
+}
+
+impl Loaded {
+    fn read(conn: &Connection, exam_id: Uuid) -> Result<Self> {
+        Ok(Self {
+            stored: load(conn, exam_id)?,
+            remarks: load_remarks(conn, exam_id)?,
+            choices: load_choices(conn, exam_id)?,
+        })
+    }
+}
+
+fn compute(exam: &Exam, student: Student, data: &Loaded) -> StudentResult {
     let sid = student.id.to_string();
+    // Eine Kombination ohne Variante (nur denkbar, solange `prune` nicht lief)
+    // zählt wie keine Wahl.
+    let variant = data
+        .choices
+        .get(&sid)
+        .and_then(|omitted| exam.variant_index(omitted));
+    let omitted: &[ItemRef] = variant.map_or(&[], |i| &exam.variants[i].omitted);
     let mut total: i64 = 0;
     let mut any = false;
     let mut groups = Vec::new();
     for (gi, group) in exam.groups.iter().enumerate() {
         let mut sum: i64 = 0;
+        let mut max: i64 = 0;
         let mut scores = Vec::new();
-        for ii in 0..group.items.len() {
-            let (half, note) = stored
+        for (ii, item) in group.items.iter().enumerate() {
+            let (half, note) = data
+                .stored
                 .get(&(sid.clone(), gi, ii))
                 .cloned()
                 .unwrap_or((None, String::new()));
-            if let Some(h) = half {
+            let dropped = omitted.contains(&ItemRef {
+                group: gi as u32,
+                item: ii as u32,
+            });
+            if !dropped {
+                max += to_half(item.max_points).unwrap_or(0);
+            }
+            if let Some(h) = half
+                && !dropped
+            {
                 sum += h;
                 any = true;
             }
             scores.push(Score {
                 points: half.map(from_half),
                 note,
+                omitted: dropped,
             });
         }
         total += sum;
         groups.push(GroupResult {
             scores,
             points: from_half(sum),
+            max_points: from_half(max),
         });
     }
     let total = from_half(total);
+    let (grades, max_points) = match variant {
+        Some(i) => (&exam.variants[i].grades, exam.variants[i].max_points),
+        None => (&exam.grades, exam.max_points),
+    };
     // Matrix aufsteigend: die höchste Note, deren „ab“ erreicht ist.
     let grade = any
         .then(|| {
-            exam.grades
+            grades
                 .iter()
                 .rev()
                 .find(|g| g.from_points <= total)
@@ -199,11 +274,13 @@ fn compute(
         })
         .flatten();
     StudentResult {
-        remark: remarks.get(&sid).cloned().unwrap_or_default(),
+        remark: data.remarks.get(&sid).cloned().unwrap_or_default(),
         student,
         groups,
         total,
         grade,
+        variant: variant.map(|i| i as u32),
+        max_points,
     }
 }
 
@@ -214,11 +291,10 @@ pub fn results(conn: &Connection, exam_id: Uuid, class_id: Uuid) -> Result<Vec<S
     if !exam.class_ids.contains(&class_id) {
         return Err(Error::NotFound);
     }
-    let stored = load(conn, exam_id)?;
-    let remarks = load_remarks(conn, exam_id)?;
+    let data = Loaded::read(conn, exam_id)?;
     Ok(student::list(conn, class_id)?
         .into_iter()
-        .map(|s| compute(&exam, s, &stored, &remarks))
+        .map(|s| compute(&exam, s, &data))
         .collect())
 }
 
@@ -240,6 +316,19 @@ pub fn set(conn: &Connection, exam_id: Uuid, input: ScoreInput) -> Result<Studen
         .get(input.group as usize)
         .and_then(|g| g.items.get(input.item as usize));
     v.require(item.is_some(), "item", "dieses Prüfkriterium gibt es nicht");
+
+    let at = ItemRef {
+        group: input.group,
+        item: input.item,
+    };
+    let chosen = load_choices(conn, exam_id)?
+        .remove(&student.id.to_string())
+        .and_then(|omitted| exam.variant_index(&omitted));
+    v.require(
+        input.points.is_none() || chosen.is_none_or(|i| !exam.variants[i].omitted.contains(&at)),
+        "points",
+        "dieser Punkt entfällt bei diesem Schüler",
+    );
 
     let mut half = None;
     if let (Some(points), Some(item)) = (input.points, item) {
@@ -291,9 +380,7 @@ pub fn set(conn: &Connection, exam_id: Uuid, input: ScoreInput) -> Result<Studen
             ],
         )?;
     }
-    let stored = load(conn, exam_id)?;
-    let remarks = load_remarks(conn, exam_id)?;
-    Ok(compute(&exam, student, &stored, &remarks))
+    Ok(compute(&exam, student, &Loaded::read(conn, exam_id)?))
 }
 
 /// Setzt den Abschluss-Satz eines Schülers und gibt dessen Bewertung zurück.
@@ -326,14 +413,54 @@ pub fn set_remark(conn: &Connection, exam_id: Uuid, input: RemarkInput) -> Resul
             params![exam_id.to_string(), sid, text],
         )?;
     }
-    let stored = load(conn, exam_id)?;
-    let remarks = load_remarks(conn, exam_id)?;
-    Ok(compute(&exam, student, &stored, &remarks))
+    Ok(compute(&exam, student, &Loaded::read(conn, exam_id)?))
+}
+
+/// Legt fest, welche Variante für einen Schüler gilt, und gibt dessen Bewertung
+/// neu berechnet zurück. Die Kombination muss eine Variante der Prüfung sein;
+/// leer heißt: alle Punkte zählen.
+pub fn set_variant(
+    conn: &Connection,
+    exam_id: Uuid,
+    input: VariantChoice,
+) -> Result<StudentResult> {
+    let exam = exam::get(conn, exam_id)?;
+    let student = student::get(conn, input.student_id)?;
+    if !exam.class_ids.contains(&student.class_id) {
+        return Err(Error::NotFound);
+    }
+    let mut omitted = input.omitted;
+    omitted.sort();
+    omitted.dedup();
+    let mut v = Validator::new();
+    v.require(
+        omitted.is_empty() || exam.variant_index(&omitted).is_some(),
+        "variant",
+        "für diese Kombination gibt es keinen Notenschlüssel",
+    );
+    v.finish()?;
+
+    let sid = student.id.to_string();
+    if omitted.is_empty() {
+        conn.execute(
+            "DELETE FROM exam_student_variants WHERE exam_id = ?1 AND student_id = ?2",
+            params![exam_id.to_string(), sid],
+        )?;
+    } else {
+        conn.execute(
+            "INSERT INTO exam_student_variants (exam_id, student_id, omitted) \
+             VALUES (?1, ?2, ?3) \
+             ON CONFLICT (exam_id, student_id) DO UPDATE SET omitted = excluded.omitted",
+            params![exam_id.to_string(), sid, omitted_key(&omitted)],
+        )?;
+    }
+    Ok(compute(&exam, student, &Loaded::read(conn, exam_id)?))
 }
 
 // --- Vorschläge ------------------------------------------------------------
 
-/// Texte, die bei anderen Schülern derselben Prüfung schon stehen und alle
+/// Texte, die bei anderen Schülern derselben Prüfung — oder in einer Prüfung,
+/// aus der sie kopiert wurde — schon stehen und alle
 /// Wörter der Eingabe enthalten (ohne Beachtung der Groß-/Kleinschreibung).
 /// Gleiche Texte erscheinen einmal, die häufigsten zuerst, dann alphabetisch.
 /// Ein Text, der genau so schon getippt ist, wird nicht vorgeschlagen. Ohne
@@ -348,23 +475,28 @@ pub fn suggest(conn: &Connection, exam_id: Uuid, input: SuggestInput) -> Result<
     };
     let excluded = input.exclude_student_id.map(|u| u.to_string());
     let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_map([exam_id.to_string()], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-    })?;
 
     let typed = input.query.trim().to_lowercase();
     let words: Vec<&str> = typed.split_whitespace().collect();
     let mut counts: HashMap<String, usize> = HashMap::new();
-    for row in rows {
-        let (text, sid) = row?;
-        if excluded.as_deref() == Some(sid.as_str()) {
-            continue;
+    // Der ausgenommene Schüler gilt nur in dieser Prüfung; in der Vorlage stehen
+    // andere Schüler (oder sein Text aus einer früheren Prüfung).
+    let exams = std::iter::once(exam_id).chain(exam::sources(conn, exam_id)?);
+    for (n, id) in exams.enumerate() {
+        let rows = stmt.query_map([id.to_string()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (text, sid) = row?;
+            if n == 0 && excluded.as_deref() == Some(sid.as_str()) {
+                continue;
+            }
+            let lower = text.to_lowercase();
+            if lower == typed || !words.iter().all(|w| lower.contains(w)) {
+                continue;
+            }
+            *counts.entry(text).or_default() += 1;
         }
-        let lower = text.to_lowercase();
-        if lower == typed || !words.iter().all(|w| lower.contains(w)) {
-            continue;
-        }
-        *counts.entry(text).or_default() += 1;
     }
     let mut list: Vec<(String, usize)> = counts.into_iter().collect();
     list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -395,7 +527,13 @@ pub struct GradeKey {
 
 /// Der Notenschlüssel aus bereits berechneten Bewertungen.
 pub fn grade_key_of(exam: &Exam, results: &[StudentResult]) -> GradeKey {
-    let names: Vec<&str> = exam.grades.iter().map(|g| g.name.as_str()).collect();
+    let mut names: Vec<&str> = exam.grades.iter().map(|g| g.name.as_str()).collect();
+    // Noten, die nur eine Variante kennt, kommen hinten dazu.
+    for g in exam.variants.iter().flat_map(|v| &v.grades) {
+        if !names.contains(&g.name.as_str()) {
+            names.push(&g.name);
+        }
+    }
     key_of(&names, results.iter().map(|r| r.grade.as_deref()))
 }
 
@@ -451,35 +589,68 @@ pub struct ClassGradeKey {
 /// unverändert; gezählt werden nur Punkte, die es im Entwurf noch gibt und die
 /// dessen Höchstpunktzahl nicht übersteigen (wie nach [`prune`]). Ungültige
 /// oder doppelte „ab“ der Entwurfsmatrix werden übergangen. Schreibt nichts.
-pub fn draft_keys(
+pub fn draft_keys<'a>(
     conn: &Connection,
     exam_id: Uuid,
-    input: &exam::ExamInput,
+    input: &'a exam::ExamInput,
 ) -> Result<Vec<ClassGradeKey>> {
     let saved = exam::get(conn, exam_id)?;
     let stored = load(conn, exam_id)?;
+    let choices = load_choices(conn, exam_id)?;
 
-    // Gültige Matrix des Entwurfs, aufsteigend nach „ab“.
-    let mut grades: Vec<(i64, &str)> = Vec::new();
-    for g in &input.grades {
-        if let Some(from) = to_half(g.from_points).filter(|h| *h >= 0)
-            && grades.iter().all(|(f, _)| *f != from)
-        {
-            grades.push((from, g.name.trim()));
+    // Gültige Matrix, aufsteigend nach „ab“.
+    let valid = |list: &'a [exam::GradeInput]| {
+        let mut grades: Vec<(i64, &'a str)> = Vec::new();
+        for g in list {
+            if let Some(from) = to_half(g.from_points).filter(|h| *h >= 0)
+                && grades.iter().all(|(f, _)| *f != from)
+            {
+                grades.push((from, g.name.trim()));
+            }
+        }
+        grades.sort_by_key(|(from, _)| *from);
+        grades
+    };
+    let main = valid(&input.grades);
+    let variants: Vec<_> = input
+        .variants
+        .iter()
+        .map(|v| {
+            let mut omitted = v.omitted.clone();
+            omitted.sort();
+            omitted.dedup();
+            (omitted, valid(&v.grades))
+        })
+        .collect();
+    let mut names: Vec<&str> = main.iter().map(|(_, n)| *n).collect();
+    for (_, n) in variants.iter().flat_map(|(_, g)| g) {
+        if !names.contains(n) {
+            names.push(n);
         }
     }
-    grades.sort_by_key(|(from, _)| *from);
-    let names: Vec<&str> = grades.iter().map(|(_, n)| *n).collect();
 
     let mut keys = Vec::new();
     for class_id in saved.class_ids {
         let mut assigned: Vec<Option<&str>> = Vec::new();
         for s in student::list(conn, class_id)? {
             let sid = s.id.to_string();
+            // Gibt es die gewählte Kombination im Entwurf nicht mehr, zählen
+            // alle Punkte (wie nach `prune`).
+            let (omitted, grades): (&[ItemRef], &[(i64, &str)]) = choices
+                .get(&sid)
+                .and_then(|o| variants.iter().find(|(other, _)| other == o))
+                .map_or((&[], &main), |(o, g)| (o, g));
             let mut total: i64 = 0;
             let mut any = false;
             for (gi, group) in input.groups.iter().enumerate() {
                 for (ii, item) in group.items.iter().enumerate() {
+                    let at = ItemRef {
+                        group: gi as u32,
+                        item: ii as u32,
+                    };
+                    if omitted.contains(&at) {
+                        continue;
+                    }
                     let half = stored.get(&(sid.clone(), gi, ii)).and_then(|(h, _)| *h);
                     if let Some(h) = half
                         && h <= to_half(item.max_points).unwrap_or(-1)
@@ -510,7 +681,8 @@ pub fn draft_keys(
 /// Räumt nach einer Änderung der Prüfung auf: Einträge zu Punkten, die es nicht
 /// mehr gibt, zu Schülern aus entfernten Klassen und Begründungen einer
 /// Prüfung ohne Begründungen entfallen; Punkte über der neuen Höchstpunktzahl
-/// werden zurückgenommen (die Begründung bleibt).
+/// werden zurückgenommen (die Begründung bleibt). Die gewählte Variante eines
+/// Schülers entfällt, wenn es sie nicht mehr gibt (dann zählen alle Punkte).
 pub(crate) fn prune(conn: &Connection, exam_id: Uuid) -> Result<()> {
     let id = exam_id.to_string();
     conn.execute(
@@ -538,6 +710,14 @@ pub(crate) fn prune(conn: &Connection, exam_id: Uuid) -> Result<()> {
     )?;
     conn.execute(
         "DELETE FROM exam_scores WHERE exam_id = ?1 AND points_half IS NULL AND note = ''",
+        [&id],
+    )?;
+    conn.execute(
+        "DELETE FROM exam_student_variants WHERE exam_id = ?1 AND (\
+             omitted NOT IN (SELECT omitted FROM exam_variants WHERE exam_id = ?1) \
+             OR student_id NOT IN ( \
+                 SELECT s.id FROM students s JOIN exam_classes e ON e.class_id = s.class_id \
+                 WHERE e.exam_id = ?1))",
         [&id],
     )?;
     Ok(())
