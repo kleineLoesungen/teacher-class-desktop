@@ -854,11 +854,17 @@ fn today() -> String {
 }
 
 fn student_values(exam: &Exam, res: &StudentResult) -> Values {
+    let variant = res.variant.and_then(|i| exam.variants.get(i as usize));
     let mut v = Values::new();
     v.set("schueler", res.student.label())
         .set("nachname", res.student.last_name.clone())
         .set("vorname", res.student.first_name.clone())
         .set("gesamtpunkte", points(res.total))
+        .set("schueler_max_punkte", points(res.max_points))
+        .set(
+            "wertung",
+            variant.map(|v| v.label.clone()).unwrap_or_default(),
+        )
         .set("note", res.grade.clone().unwrap_or_default())
         .set("abschluss_satz", res.remark.clone());
     let groups = exam
@@ -866,20 +872,34 @@ fn student_values(exam: &Exam, res: &StudentResult) -> Values {
         .iter()
         .zip(&res.groups)
         .map(|(group, result)| {
+            // Höchstpunktzahl der Gruppe ohne die entfallenden Punkte.
+            let max: f64 = group
+                .items
+                .iter()
+                .zip(&result.scores)
+                .filter(|(_, s)| !s.omitted)
+                .map(|(i, _)| i.max_points)
+                .sum();
             let mut g = Values::new();
             g.set("name", group.name.clone())
                 .set("punkte", points(result.points))
-                .set("max_punkte", points(group.max_points));
+                .set("max_punkte", points(max));
             let items = group
                 .items
                 .iter()
                 .zip(&result.scores)
                 .map(|(item, score)| {
                     let mut i = Values::new();
+                    let shown = if score.omitted {
+                        crate::export::OMITTED.to_string()
+                    } else {
+                        score.points.map(points).unwrap_or_default()
+                    };
                     i.set("name", item.name.clone())
                         .set("beschreibung", item.description.clone())
-                        .set("punkte", score.points.map(points).unwrap_or_default())
+                        .set("punkte", shown)
                         .set("max_punkte", points(item.max_points))
+                        .set("entfaellt", if score.omitted { "ja" } else { "" })
                         .set("begruendung", score.note.clone());
                     i
                 })
@@ -900,8 +920,13 @@ fn common_values(exam: &Exam, label: &str, results: &[StudentResult]) -> Values 
         .set("begruendungen", if exam.with_notes { "ja" } else { "" })
         .set("datum", today())
         .set("anzahl_schueler", results.len().to_string());
-    let grades = exam
-        .grades
+    v.set_list("noten", grade_values(&exam.grades, results));
+    v
+}
+
+/// Die Matrix `grades` als Liste `noten`; `anzahl` zählt die Noten in `results`.
+fn grade_values(grades: &[exam::Grade], results: &[StudentResult]) -> Vec<Values> {
+    grades
         .iter()
         .map(|g| {
             let count = results
@@ -915,9 +940,7 @@ fn common_values(exam: &Exam, label: &str, results: &[StudentResult]) -> Values 
                 .set("anzahl", count.to_string());
             n
         })
-        .collect();
-    v.set_list("noten", grades);
-    v
+        .collect()
 }
 
 // --- Ausdruck --------------------------------------------------------------
@@ -973,6 +996,16 @@ pub fn build(
             for res in &results {
                 let mut root = common.clone();
                 root.extend(student_values(&exam, res));
+                // Auf der Seite eines Schülers mit Variante steht deren Matrix;
+                // gezählt wird unter den Schülern derselben Variante.
+                if let Some(variant) = res.variant.and_then(|i| exam.variants.get(i as usize)) {
+                    let same: Vec<StudentResult> = results
+                        .iter()
+                        .filter(|r| r.variant == res.variant)
+                        .cloned()
+                        .collect();
+                    root.set_list("noten", grade_values(&variant.grades, &same));
+                }
                 let blocks = markdown::parse(&compiled.render(&root)).map_err(fail)?;
                 doc.new_page();
                 doc.render(&css, &blocks).map_err(fail)?;

@@ -24,6 +24,7 @@ teacher-class exam add "Klassenarbeit 1" --class 8a551a8d \
     --grade 6=0 --grade 3=10 --grade 1=17
 teacher-class exam list
 teacher-class exam show 3f9c01ab
+teacher-class exam duplicate 3f9c01ab          # Kopie ohne Bewertung, „… (Kopie)“
 teacher-class exam export 3f9c01ab --out Klassenarbeit.xlsx
 teacher-class exam archive 3f9c01ab            # wie bei Klassen; unarchive holt zurück
 teacher-class exam rm 3f9c01ab --yes
@@ -39,9 +40,10 @@ Die Listen (`class list`, `exam list`) zeigen auch archivierte Einträge; `--jso
 | Option | Bedeutung |
 |---|---|
 | `--class KLASSE` | Kennung oder Endstück einer Klasse. Mehrfach möglich, mindestens eine. |
-| `--group "Name: Punkt=Max; Punkt=Max"` | Eine Gruppe mit ihren Punkten. Mehrfach möglich. Punkte ganz oder halb, `2,5` und `2.5` gelten gleich. Eine optionale Beschreibung folgt nach `\|`: `a=4\|Rechenweg angeben` (ohne `;` darin). |
+| `--group "Name: Punkt=Max; Punkt=Max"` | Eine Gruppe mit ihren Punkten. Mehrfach möglich. Punkte ganz oder halb, `2,5` und `2.5` gelten gleich. Eine optionale Beschreibung folgt nach `\|`: `a=4\|Rechenweg angeben` (ohne `;` darin). Ein `*` hinter der Punktzahl macht den Punkt **optional**: `Rechtschreibung=2*`. |
 | `--grade Note=ab` | Eine Note und der Punktwert, ab dem sie gilt. Mehrfach möglich. Die Noten sind frei benennbar. |
 | `--notes` | Zu jedem Prüfkriterium eine Begründung pflegen. Sie erscheint im PDF-Ausdruck (`exam export-pdf`), nicht im Excel-Export. |
+| `--variant "2.1,2.2: 6=0 3=8 1=14"` | Eine **Notenschlüssel-Variante**: die entfallenden optionalen Punkte (Gruppe.Punkt ab 1), dann die Noten mit „ab“. Mehrfach möglich, je Kombination höchstens einmal. |
 
 Das „bis“ jeder Note gibt es nicht als Eingabe; `exam show` zeigt es berechnet
 (eine halbe Punktstufe unter dem „ab“ der nächsten Note, bei der höchsten Note
@@ -69,6 +71,41 @@ Bewertungsmatrix
   1                17      20
 ```
 
+**Optionale Punkte und Varianten.** Ein optionaler Punkt (etwa Rechtschreibung)
+kann bei einzelnen Schülern entfallen. Für jede Kombination entfallender Punkte,
+die vorkommen soll, legt man mit `--variant` eine eigene Bewertungsmatrix an;
+ihre Gesamtpunktzahl ist die der Prüfung ohne diese Punkte, das „bis“ wird wie
+oben berechnet. Eine Kombination ohne Matrix gibt es nicht. Eine Variante, die
+nichts oder einen Pflichtpunkt weglässt, und eine doppelte Kombination ergeben
+Rückgabewert 4. `exam show` zeigt die Varianten unter der Hauptmatrix:
+
+```
+Prüfungsschema
+  …
+  2. Sprache  (max. 4)
+    1. Rechtschreibung   2  (optional)
+    2. Ausdruck          2  (optional)
+  Gesamt: 20
+
+Bewertungsmatrix ohne Rechtschreibung  (2.1, max. 18)
+  NOTE             AB     BIS
+  6                 0    14.5
+  1                15      18
+```
+
+`exam variant PRÜFUNG SCHÜLER [GRUPPE.PUNKT …]` legt fest, welche Variante für
+einen Schüler gilt: Die genannten Punkte entfallen, Gesamtpunkte und Note kommen
+aus der Matrix der Variante. Ohne Punkte zählen wieder alle (Hauptmatrix). Gibt
+es für die Kombination keine Variante, ist das Rückgabewert 4; Punkte auf einen
+entfallenden Punkt einzutragen ebenso. Eingetragene Punkte bleiben gespeichert,
+zählen aber nicht, solange der Punkt entfällt. Fällt eine Variante beim Ändern
+der Prüfung weg, zählen für ihre Schüler wieder alle Punkte.
+
+`exam duplicate PRÜFUNG` (auch `exam copy`) legt eine Kopie an: Schema,
+Bewertungsmatrix, Varianten, Begründungs-Einstellung und Klassen, **ohne**
+Bewertung; der Name bekommt „ (Kopie)“. Die Begründungen und Abschluss-Sätze der
+Vorlage bleiben als Vorschläge (`exam suggest`) der Kopie erhalten.
+
 `exam score PRÜFUNG SCHÜLER GRUPPE PUNKT [--points P] [--note TEXT]` trägt die
 erreichten Punkte und die Begründung eines Schülers zu einem Prüfkriterium ein.
 Gruppe und Punkt zählen **ab 1**, wie `exam show` sie nummeriert. Ohne
@@ -85,8 +122,9 @@ ergibt Rückgabewert 4.
 
 `exam suggest PRÜFUNG [WÖRTER] [--remark]` zeigt Textvorschläge: Begründungen
 (mit `--remark`: Abschluss-Sätze) anderer Schüler derselben Prüfung, die **alle**
-Wörter enthalten, die häufigsten zuerst (höchstens 8). Mit `--json` eine Liste
-von Texten.
+Wörter enthalten, die häufigsten zuerst (höchstens 8). Bei einer Kopie zählen
+auch die Texte der Prüfungen, aus denen sie kopiert wurde. Mit `--json` eine
+Liste von Texten.
 
 `exam key PRÜFUNG --class KLASSE` zeigt den **Notenschlüssel**: wie oft jede Note
 der Bewertungsmatrix vorkommt und den Schnitt auf zwei Nachkommastellen (`–`,
@@ -94,8 +132,10 @@ wenn noch niemand eine Note hat oder eine Note keine Zahl ist). Mit `--json`:
 `counts` (`grade`, `count`), `graded`, `average`.
 
 `exam results PRÜFUNG --class KLASSE` zeigt je Schüler Gesamtpunkte und Note
-(`–`, solange nichts eingetragen ist). Mit `--json` kommen auch die Punkte und
-Begründungen je Prüfkriterium.
+(`–`, solange nichts eingetragen ist), bei einer Variante dahinter deren
+Bezeichnung und Höchstpunktzahl. Mit `--json` kommen auch die Punkte und
+Begründungen je Prüfkriterium, `variant` (Stelle in `variants` oder `null`),
+`max_points` und je Punkt `omitted`.
 
 ```
 ID        NAME           PUNKTE  NOTE   (max. 20)
@@ -251,7 +291,9 @@ teacher-class db reset                                 # zurück zum Standardort
 ```
 
 `db create` überschreibt nie eine vorhandene Datei (Rückgabewert 4), `db use`
-verlangt eine vorhandene (ebenso 4). `config set db_file` gibt es nicht; `config
+verlangt eine vorhandene (ebenso 4). Bringt eine neue Fassung die Datenbank auf
+einen neueren Stand, liegt danach neben ihr eine Sicherung des alten Stands,
+z. B. `klassen.sqlite3.v6.bak`. `config set db_file` gibt es nicht; `config
 reset` lässt den Ort stehen.
 
 Liegt am gewählten Ort keine Datenbank mehr (Stick nicht eingesteckt), legt

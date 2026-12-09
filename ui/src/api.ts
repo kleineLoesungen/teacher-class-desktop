@@ -37,6 +37,7 @@ import type {
   StudentResult,
   SuggestInput,
   TemplateList,
+  VariantChoice,
 } from "./bindings";
 
 /** Ein abgelehnter Befehl. Dieselbe Form wie `error` im JSON der CLI. */
@@ -116,6 +117,8 @@ export const api = {
     /** Archiviert die Prüfung (`true`) oder holt sie zurück (`false`). */
     archive: (id: string, archived: boolean) => call<Exam>("exam_archive", { id, archived }),
     remove: (id: string) => call<null>("exam_delete", { id }),
+    /** Kopie ohne Bewertung; die Texte der Vorlage bleiben als Vorschläge. */
+    duplicate: (id: string) => call<Exam>("exam_duplicate", { id }),
     /** Schreibt die Excel-Datei nach `path` (aus `pickExportPath`). */
     export: (id: string, path: string) => call<null>("exam_export", { id, path }),
     /**
@@ -138,6 +141,9 @@ export const api = {
     score: (id: string, input: ScoreInput) => call<StudentResult>("exam_score", { id, input }),
     /** Setzt den Abschluss-Satz eines Schülers (leer löscht ihn). */
     remark: (id: string, input: RemarkInput) => call<StudentResult>("exam_remark", { id, input }),
+    /** Welche Notenschlüssel-Variante für einen Schüler gilt (leer: alle Punkte zählen). */
+    variant: (id: string, input: VariantChoice) =>
+      call<StudentResult>("exam_variant", { id, input }),
     /** Texte anderer Schüler derselben Prüfung, die zur Eingabe passen. */
     suggest: (id: string, input: SuggestInput) => call<string[]>("exam_suggest", { id, input }),
   },
@@ -195,6 +201,8 @@ export const api = {
     create: (path: string) => call<null>("db_create", { path }),
     /** Zurück zum Standardort. */
     reset: () => call<null>("db_reset"),
+    /** Zeigt die Datenbankdatei im Dateimanager (Finder, Explorer, …). */
+    reveal: () => call<null>("db_reveal"),
   },
 
   /**

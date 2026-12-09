@@ -50,6 +50,7 @@ fn beispiel(class_ids: Vec<Uuid>) -> ExamInput {
         ],
         grades: vec![grade("1", 17.0), grade("3", 10.0), grade("6", 0.0)],
         with_notes: false,
+        variants: Vec::new(),
     }
 }
 

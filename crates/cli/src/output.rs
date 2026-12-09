@@ -120,13 +120,18 @@ impl Out {
             println!("  {}. {}  (max. {})", gi + 1, group.name, group.max_points);
             for (ii, item) in group.items.iter().enumerate() {
                 let label = format!("{}. {}", ii + 1, item.name);
-                if item.description.is_empty() {
-                    println!("    {:<20} {}", label, item.max_points);
+                let line = if item.description.is_empty() {
+                    format!("    {:<20} {}", label, item.max_points)
                 } else {
-                    println!(
+                    format!(
                         "    {:<20} {:<6} {}",
                         label, item.max_points, item.description
-                    );
+                    )
+                };
+                if item.optional {
+                    println!("{line}  (optional)");
+                } else {
+                    println!("{line}");
                 }
             }
         }
@@ -139,6 +144,27 @@ impl Out {
                 "  {:<12} {:>6}  {:>6}",
                 grade.name, grade.from_points, grade.to_points
             );
+        }
+        for variant in &exam.variants {
+            let refs: Vec<String> = variant
+                .omitted
+                .iter()
+                .map(|r| format!("{}.{}", r.group + 1, r.item + 1))
+                .collect();
+            println!();
+            println!(
+                "Bewertungsmatrix {}  ({}, max. {})",
+                variant.label,
+                refs.join(","),
+                variant.max_points
+            );
+            println!("  {:<12} {:>6}  {:>6}", "NOTE", "AB", "BIS");
+            for grade in &variant.grades {
+                println!(
+                    "  {:<12} {:>6}  {:>6}",
+                    grade.name, grade.from_points, grade.to_points
+                );
+            }
         }
     }
 
@@ -163,13 +189,17 @@ impl Out {
             "ID", "NAME", "PUNKTE", exam.max_points
         );
         for r in results {
-            println!(
+            let line = format!(
                 "{:<8}  {:<width$}  {:>6}  {}",
                 Self::short_id(r.student.id),
                 r.student.label(),
                 r.total,
                 r.grade.as_deref().unwrap_or("–")
             );
+            match r.variant.and_then(|i| exam.variants.get(i as usize)) {
+                Some(v) => println!("{line}   {} (max. {})", v.label, v.max_points),
+                None => println!("{line}"),
+            }
         }
     }
 

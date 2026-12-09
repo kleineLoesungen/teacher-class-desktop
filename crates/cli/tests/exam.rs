@@ -479,3 +479,126 @@ fn export_pdf_bricht_bei_einem_vorlagenfehler_ab_und_schreibt_nichts() {
     );
     assert!(!target.exists());
 }
+
+/// Eine Prüfung mit optionaler Rechtschreibung und einer Variante ohne sie.
+fn seed_variant_exam(ctx: &Ctx, class: &str) -> String {
+    Ctx::id_of(
+        &ctx.run(&[
+            "exam",
+            "add",
+            "Aufsatz",
+            "--class",
+            class,
+            "--group",
+            "Inhalt: Aufgabe=16",
+            "--group",
+            "Sprache: Rechtschreibung=2*; Ausdruck=2*",
+            "--grade",
+            "6=0",
+            "--grade",
+            "1=17",
+            "--variant",
+            "2.1: 6=0 1=15",
+        ])
+        .ok(),
+    )
+}
+
+#[test]
+fn optionale_punkte_und_varianten_stehen_in_der_pruefung() {
+    let ctx = Ctx::new();
+    let class = ctx.seed_class();
+    let id = seed_variant_exam(&ctx, &class);
+    snapshot(
+        "pruefung_mit_variante",
+        &ctx.run(&["exam", "show", &id]).ok().stdout,
+    );
+
+    let out = ctx.run(&["exam", "show", &id, "--json"]).ok().stdout;
+    let exam: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(exam["groups"][1]["items"][0]["optional"], true);
+    assert_eq!(exam["variants"][0]["label"], "ohne Rechtschreibung");
+    assert_eq!(exam["variants"][0]["max_points"], 18.0);
+}
+
+#[test]
+fn eine_variante_mit_einem_pflichtpunkt_ist_ein_eingabefehler() {
+    let ctx = Ctx::new();
+    let class = ctx.seed_class();
+    let out = ctx.run(&[
+        "exam",
+        "add",
+        "Test",
+        "--class",
+        &class,
+        "--group",
+        "A: a=4; b=2*",
+        "--grade",
+        "1=0",
+        "--variant",
+        "1.1: 1=0",
+    ]);
+    assert_eq!(out.code, 4, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("kein optionaler Punkt"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn ein_schueler_bekommt_eine_variante_und_ihre_note() {
+    let ctx = Ctx::new();
+    let class = ctx.seed_class();
+    let id = seed_variant_exam(&ctx, &class);
+    let students = ctx.run(&["student", "list", &class, "--json"]).ok().stdout;
+    let students: serde_json::Value = serde_json::from_str(&students).unwrap();
+    let max = students
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["last_name"] == "Muster")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ctx.run(&["exam", "score", &id, &max, "1", "1", "--points", "15"])
+        .ok();
+
+    let out = ctx.run(&["exam", "variant", &id, &max, "2.1"]).ok().stdout;
+    assert!(out.contains("ohne Rechtschreibung, Note 1"), "{out}");
+    let results = ctx
+        .run(&["exam", "results", &id, "--class", &class])
+        .ok()
+        .stdout;
+    assert!(
+        results.contains("ohne Rechtschreibung (max. 18)"),
+        "{results}"
+    );
+
+    // Eine Kombination ohne eigenen Notenschlüssel gibt es nicht.
+    let out = ctx.run(&["exam", "variant", &id, &max, "2.2"]);
+    assert_eq!(out.code, 4, "{}", out.stderr);
+
+    // Ohne Angabe zählen wieder alle Punkte.
+    let out = ctx.run(&["exam", "variant", &id, &max]).ok().stdout;
+    assert!(out.contains("alle Punkte zählen, Note 6"), "{out}");
+}
+
+#[test]
+fn duplicate_legt_eine_kopie_ohne_bewertung_an() {
+    let ctx = Ctx::new();
+    let class = ctx.seed_class();
+    let id = seed_variant_exam(&ctx, &class);
+
+    let out = ctx.run(&["exam", "duplicate", &id]).ok();
+    assert!(out.stdout.contains("Aufsatz (Kopie)"), "{}", out.stdout);
+    let copy = Ctx::id_of(&out);
+    let shown = ctx.run(&["exam", "show", &copy, "--json"]).ok().stdout;
+    let exam: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(exam["variants"][0]["label"], "ohne Rechtschreibung");
+
+    let json = ctx.run(&["exam", "duplicate", &id, "--json"]).ok().stdout;
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["name"], "Aufsatz (Kopie)");
+}

@@ -68,6 +68,10 @@ max_points: number,
  */
 with_notes: boolean, 
 /**
+ * Notenschlüssel-Varianten; leer, wenn immer alle Punkte zählen.
+ */
+variants: Array<Variant>, 
+/**
  * Archivierte Prüfungen blendet die Oberfläche aus; gelöscht sind sie nicht.
  */
 archived: boolean, created_at: string, };
@@ -79,7 +83,7 @@ export type ExamInput = { name: string, class_ids: Array<string>, groups: Array<
 /**
  * Ob zu jedem Prüfkriterium eine Begründung gepflegt wird.
  */
-with_notes: boolean, };
+with_notes: boolean, variants: Array<VariantInput>, };
 
 /**
  * Eine Meldung, die zu genau einem Eingabefeld gehört.
@@ -113,15 +117,29 @@ scores: Array<Score>,
 /**
  * Summe der eingetragenen Punkte. Berechnet.
  */
-points: number, };
+points: number, 
+/**
+ * Höchstpunktzahl der Gruppe für diesen Schüler, ohne entfallende Punkte.
+ * Berechnet.
+ */
+max_points: number, };
 
 export type Item = { name: string, 
 /**
  * Optional, leer = keine.
  */
-description: string, max_points: number, };
+description: string, max_points: number, 
+/**
+ * Kann bei einzelnen Schülern entfallen (siehe Moduldoku).
+ */
+optional: boolean, };
 
-export type ItemInput = { name: string, description: string, max_points: number, };
+export type ItemInput = { name: string, description: string, max_points: number, optional: boolean, };
+
+/**
+ * Die Stelle eines Punktes im Schema: Gruppe und Punkt, beide nullbasiert.
+ */
+export type ItemRef = { group: number, item: number, };
 
 /**
  * Die berechneten Werte eines noch nicht gespeicherten Entwurfs.
@@ -143,7 +161,11 @@ max_points: number,
  * Je Note (in der Reihenfolge der Eingabe): das „bis“, oder `None`, wenn
  * das „ab“ ungültig ist oder eine andere Note bei demselben „ab“ beginnt.
  */
-grade_to_points: Array<number | null>, };
+grade_to_points: Array<number | null>, 
+/**
+ * Je Variante (in der Reihenfolge der Eingabe).
+ */
+variants: Array<VariantPreview>, };
 
 /**
  * Der Eintrag zu einem Prüfkriterium.
@@ -156,7 +178,11 @@ points: number | null,
 /**
  * Begründung, leer = keine.
  */
-note: string, };
+note: string, 
+/**
+ * Entfällt bei diesem Schüler (Variante); die Punkte zählen dann nicht.
+ */
+omitted: boolean, };
 
 /**
  * Ein Eintrag, ungeprüft. Ersetzt den bisherigen Eintrag zu diesem Punkt.
@@ -224,7 +250,15 @@ grade: string | null,
 /**
  * Abschluss-Satz, leer = keiner.
  */
-remark: string, };
+remark: string, 
+/**
+ * Stelle der Variante in `Exam::variants`; `None`: alle Punkte zählen.
+ */
+variant: number | null, 
+/**
+ * Höchstpunktzahl für diesen Schüler, ohne entfallende Punkte. Berechnet.
+ */
+max_points: number, };
 
 /**
  * Wie viele Schüler eine Note erreicht haben.
@@ -287,3 +321,55 @@ export type TemplateList = {
 dir: string, templates: Array<TemplateInfo>, };
 
 export type Theme = "system" | "light" | "dark";
+
+/**
+ * Eine Notenschlüssel-Variante: welche optionalen Punkte entfallen, und die
+ * Matrix dazu.
+ */
+export type Variant = { 
+/**
+ * Die entfallenden Punkte, aufsteigend. Nie leer.
+ */
+omitted: Array<ItemRef>, 
+/**
+ * Zum Anzeigen, z. B. „ohne Rechtschreibung“. Berechnet.
+ */
+label: string, 
+/**
+ * Gesamtpunktzahl ohne die entfallenden Punkte. Berechnet.
+ */
+max_points: number, 
+/**
+ * Aufsteigend nach „ab“, „bis“ berechnet wie in der Hauptmatrix.
+ */
+grades: Array<Grade>, };
+
+/**
+ * Welche Variante für einen Schüler gilt, ungeprüft.
+ */
+export type VariantChoice = { student_id: string, 
+/**
+ * Die entfallenden Punkte, wie in einer Variante der Prüfung. Leer: alle
+ * Punkte zählen.
+ */
+omitted: Array<ItemRef>, };
+
+/**
+ * Eine Variante, ungeprüft. Die Stellen beziehen sich auf `groups` derselben
+ * Eingabe.
+ */
+export type VariantInput = { omitted: Array<ItemRef>, grades: Array<GradeInput>, };
+
+export type VariantPreview = { 
+/**
+ * „ohne Rechtschreibung“; leer, solange kein Punkt weggelassen ist.
+ */
+label: string, 
+/**
+ * Gesamtpunktzahl ohne die weggelassenen Punkte.
+ */
+max_points: number, 
+/**
+ * Wie [`Preview::grade_to_points`], gegen `max_points`.
+ */
+grade_to_points: Array<number | null>, };

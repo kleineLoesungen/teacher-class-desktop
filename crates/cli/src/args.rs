@@ -189,6 +189,13 @@ pub enum ExamCommand {
     ///
     /// Zu jedem Punkt kann eine Beschreibung folgen, abgetrennt mit `|`:
     ///   --group "Aufgabe 1: a=4|Rechenweg angeben; b=2.5"
+    ///
+    /// Ein `*` hinter der Punktzahl macht den Punkt optional (er kann bei
+    /// einzelnen Schülern entfallen). Für jede Kombination entfallender Punkte,
+    /// die vorkommen soll, eine eigene Matrix mit `--variant` (Punkte als
+    /// Gruppe.Punkt ab 1, dann die Noten):
+    ///   --group "Sprache: Rechtschreibung=2*; Ausdruck=2*" \
+    ///     --variant "2.1: 6=0 3=9 1=15"
     Add {
         /// Name der Prüfung.
         name: String,
@@ -220,6 +227,42 @@ pub enum ExamCommand {
         /// PDF-Ausdruck (`exam export-pdf`), nicht im Excel-Export.
         #[arg(long)]
         notes: bool,
+
+        /// Eine Notenschlüssel-Variante: `Gruppe.Punkt,…: Note=ab Note=ab`.
+        /// Mehrfach möglich.
+        #[arg(
+            long,
+            value_name = "VARIANTE",
+            value_parser = crate::commands::exam::parse_variant
+        )]
+        variant: Vec<teacher_class_core::exam::VariantInput>,
+    },
+
+    /// Eine Prüfung kopieren: Schema, Matrizen, Varianten und Klassen, ohne
+    /// Bewertung. Die Texte der Vorlage erscheinen in `exam suggest` der Kopie.
+    #[command(alias = "copy")]
+    Duplicate {
+        /// Kennung oder ein eindeutiges Ende davon.
+        id: String,
+    },
+
+    /// Festlegen, welche Notenschlüssel-Variante für einen Schüler gilt.
+    ///
+    /// Die entfallenden Punkte als Gruppe.Punkt (ab 1), wie in `exam show`;
+    /// die Kombination muss eine Variante der Prüfung sein. Ohne Angabe zählen
+    /// wieder alle Punkte.
+    ///
+    /// Beispiel:  exam variant 3f9a2b1c 7d41e0aa 2.1
+    Variant {
+        /// Kennung der Prüfung oder ein eindeutiges Ende davon.
+        id: String,
+
+        /// Kennung des Schülers oder ein eindeutiges Ende davon.
+        student: String,
+
+        /// Entfallende Punkte, z. B. `2.1`.
+        #[arg(value_parser = crate::commands::exam::parse_item_ref)]
+        omitted: Vec<teacher_class_core::exam::ItemRef>,
     },
 
     /// Punkte und Begründung eines Schülers zu einem Prüfkriterium eintragen.

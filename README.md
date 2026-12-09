@@ -47,6 +47,17 @@ Eine Prüfung gilt für eine oder mehrere Klassen und besteht aus:
   man nur das **„ab“** ein (Punkte). Das **„bis“** wird berechnet — eine halbe
   Punktstufe unter dem „ab“ der nächsten Note. Dadurch gibt es weder Lücken
   noch Überschneidungen. Die niedrigste Note beginnt bei 0.
+* **Optionale Punkte und Varianten:** Ein Punkt lässt sich als **optional**
+  markieren (z. B. Rechtschreibung, die nicht für jeden Schüler zählt). Für
+  jede Kombination entfallender optionaler Punkte, die vorkommt, legt man eine
+  eigene **Bewertungsmatrix** an — mehrere optionale Punkte ergeben mehrere
+  mögliche Kombinationen, angelegt werden nur die gebrauchten. Ihre
+  Gesamtpunktzahl und das „bis“ werden berechnet. Welche Variante gilt, wählt man
+  in der Bewertung je Schüler; ohne Wahl zählen alle Punkte.
+* **Duplizieren:** „Duplizieren“ legt eine Kopie der Prüfung an — Schema,
+  Matrizen, Varianten und Klassen, ohne Bewertung; der Name bekommt „(Kopie)“.
+  Die Begründungen und Abschluss-Sätze der Vorlage erscheinen in der Kopie als
+  Vorschläge.
 
 ### Bewerten in der App
 
@@ -57,11 +68,17 @@ Hinweis. Gespeichert wird, sobald ein Feld verlassen wird. Unter den Kriterien s
 **Abschluss-Satz** („Tolle Leistung! Weiter so“) neben der Note, in jeder
 Prüfung, auch ohne Begründungen. Beim Tippen in einer Begründung oder im
 Abschluss-Satz erscheinen **Vorschläge**: Texte anderer Schüler derselben
-Prüfung, die alle getippten Wörter enthalten, die häufigsten zuerst; ein Klick
+Prüfung (und der Prüfungen, aus denen sie kopiert wurde), die alle getippten Wörter enthalten, die häufigsten zuerst; ein Klick
 übernimmt den Text. Der Abschluss-Satz steht im PDF-Ausdruck, nicht im
 Excel-Export. In der Kommandozeile: `exam remark`, `exam suggest`. Gruppensummen,
 Gesamtpunkte und die Note berechnet die Fachlogik; „nicht eingetragen“ ist
 etwas anderes als 0, und solange nichts eingetragen ist, gibt es keine Note.
+
+Hat die Prüfung Varianten, wählt man über den Punkten den **Notenschlüssel**
+des Schülers („Alle Punkte zählen“ oder z. B. „ohne Rechtschreibung“). Die
+entfallenden Punkte sind dann gesperrt („entfällt“), Gesamtpunkte und Note
+kommen aus der Matrix der Variante. Schon eingetragene Punkte bleiben
+gespeichert und zählen wieder, sobald man zurückwechselt.
 
 Ändert man die Prüfung später, bleiben die Einträge, soweit sie noch passen
 (gleiche Stelle im Schema): Fällt ein Punkt weg, verschwindet sein Eintrag;
@@ -92,6 +109,13 @@ Begründung, Summe je Gruppe, Gesamtpunkten, Note (Formeln wie oben) und dem
 Abschluss-Satz; nach jedem Block beginnt eine neue Druckseite. Notenschlüssel und
 Schnitt gibt es dann im Excel nicht.
 
+**Varianten** stehen auf dem Blatt „Bewertung“ unter der Hauptmatrix, je eine
+eigene Matrix mit ihrer Gesamtpunktzahl (Formel: alle Punkte minus die
+entfallenden); die Spalte „Optional“ markiert die optionalen Punkte. Auf dem
+Klassenblatt steht bei einem entfallenden Punkt „entfällt“, die Note eines
+solchen Schülers sucht die Formel in der Matrix seiner Variante, und eine
+Spalte „Notenschlüssel“ hinter dem Abschluss-Satz nennt die Variante.
+
 **Notenschlüssel** (nur bei Prüfungen ohne Begründungen): Auf dem Blatt „Bewertung“ steht neben der Bewertungsmatrix je
 Klasse eine Spalte **Anzahl** (wie oft jede Note vorkam) und darunter der
 **Schnitt** auf zwei Nachkommastellen — beides Formeln auf die Noten des
@@ -112,7 +136,9 @@ diese Klasse**, A4
 hochkant. Die **Standardvorlage „je Schüler“** setzt **eine Seite je
 Schüler** — Aufgabe, Beschreibung, Punkte, Höchstpunkte und (bei Prüfungen mit
 Begründungen) die Begründung, je Gruppe eine Summenzeile, darunter Gesamtpunkte,
-Note, Abschluss-Satz und die Bewertungsmatrix. Die Standardvorlage „je Klasse“
+Note, Abschluss-Satz und die Bewertungsmatrix — bei einer Variante deren
+Matrix, „entfällt“ bei den entfallenden Punkten und eine Zeile „Notenschlüssel:
+ohne …“. Die Standardvorlage „je Klasse“
 ist eine Übersicht mit allen Schülern, Punkten und Noten sowie dem Notenspiegel.
 Die Seitenaufteilung berechnet die App selbst (`crates/core/src/export_pdf.rs`);
 ein Tabellenprogramm ist nicht beteiligt. Ist eine Tabelle durch lange
@@ -163,6 +189,8 @@ teacher-class exam add "Klassenarbeit 1" --class <KLASSE> \
     --group "Aufgabe 1: a=4; b=2,5" --group "Aufgabe 2: a=13,5" \
     --grade 6=0 --grade 3=10 --grade 1=17
 teacher-class exam show <PRÜFUNG>
+teacher-class exam duplicate <PRÜFUNG>
+teacher-class exam variant <PRÜFUNG> <SCHÜLER> 2.1    # Punkt 2.1 entfällt
 teacher-class exam score <PRÜFUNG> <SCHÜLER> 1 1 --points 2,5
 teacher-class exam results <PRÜFUNG> --class <KLASSE>
 teacher-class exam key <PRÜFUNG> --class <KLASSE>
@@ -172,9 +200,15 @@ teacher-class exam export <PRÜFUNG> --out Klassenarbeit.xlsx
 Jeder Befehl kann `--json`. Alles dazu in [docs/CLI.md](docs/CLI.md).
 Oberfläche und Kommandozeile arbeiten auf **derselben** Datenbank; wo sie liegt,
 sagt `teacher-class paths`. Den Speicherort kann man wählen — in den
-Einstellungen der Oberfläche oder mit `teacher-class db use|create|reset`. Fehlt
-die Datenbank am gewählten Ort, fragt die App, ob eine neue angelegt oder ein
-anderer Ort gewählt werden soll.
+Einstellungen der Oberfläche oder mit `teacher-class db use|create|reset`;
+„Im Ordner zeigen“ in den Einstellungen öffnet den Ordner der Datenbank im
+Finder (Explorer, Dateimanager). Fehlt die Datenbank am gewählten Ort, fragt die
+App, ob eine neue angelegt oder ein anderer Ort gewählt werden soll.
+
+Bringt eine neue Fassung die Datenbank auf einen neueren Stand, legt sie
+**vorher eine Sicherung** daneben an (z. B. `klassen.sqlite3.v6.bak`); ohne
+Sicherung wird nicht aktualisiert. Die Datei kann man löschen, sobald alles
+läuft.
 
 ---
 

@@ -25,6 +25,7 @@ import type {
   ScoreInput,
   Student,
   StudentResult,
+  VariantChoice,
 } from "./bindings";
 
 type Call = { cmd: string; args: Record<string, unknown> };
@@ -155,6 +156,13 @@ function backend(cmd: string, args: Record<string, unknown> = {}): unknown {
         grades: [{ name: "6", from_points: 0, to_points: 9.5 }],
         max_points: 20,
         with_notes: input.with_notes ?? false,
+        // Bezeichnung und Summen hätte Rust berechnet; hier feste Werte.
+        variants: (input.variants ?? []).map((v) => ({
+          omitted: v.omitted,
+          label: "ohne Rechtschreibung",
+          max_points: 18,
+          grades: v.grades.map((g) => ({ ...g, to_points: 18 })),
+        })),
         archived: false,
         created_at: "2026-09-15T06:39:51Z",
       };
@@ -168,7 +176,29 @@ function backend(cmd: string, args: Record<string, unknown> = {}): unknown {
         group_max_points: [7.5],
         max_points: 7.5,
         grade_to_points: [7.5, 3.5, null, null, null, null],
+        variants: ((args.input as ExamInput).variants ?? []).map(() => ({
+          label: "ohne Rechtschreibung",
+          max_points: 18,
+          grade_to_points: [],
+        })),
       };
+    case "exam_duplicate": {
+      const source = exams.find((e) => e.id === args.id) as Exam;
+      const copy: Exam = { ...source, id: `e-${exams.length + 1}`, name: `${source.name} (Kopie)` };
+      exams = [copy, ...exams];
+      return copy;
+    }
+    case "exam_variant": {
+      // Keine Regeln: welche Variante gilt, hat Rust geprüft und gerechnet.
+      const input = args.input as VariantChoice;
+      const updated: StudentResult = {
+        ...(results.find((r) => r.student.id === input.student_id) as StudentResult),
+        variant: input.omitted.length > 0 ? 0 : null,
+        max_points: input.omitted.length > 0 ? 18 : 20,
+      };
+      results = results.map((r) => (r.student.id === updated.student.id ? updated : r));
+      return updated;
+    }
     case "exam_delete":
       exams = exams.filter((e) => e.id !== args.id);
       return null;
@@ -538,6 +568,17 @@ describe("Oberfläche", () => {
 
       await waitFor(() => expect(commands("db_reset")).toHaveLength(1));
     });
+
+    it("zeigt den Ordner der Datenbank im Dateimanager, den Pfad kennt Rust", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+
+      await user.click(await screen.findByRole("button", { name: "Einstellungen" }));
+      await user.click(screen.getByRole("button", { name: "Im Ordner zeigen" }));
+
+      await waitFor(() => expect(commands("db_reveal")).toHaveLength(1));
+      expect(commands("db_reveal")[0]?.args).toEqual({});
+    });
   });
 
   describe("Prüfungen", () => {
@@ -553,7 +594,9 @@ describe("Oberfläche", () => {
         groups: [
           {
             name: "Aufgabe 1",
-            items: [{ name: "a", description: "Rechenweg angeben", max_points: 2.5 }],
+            items: [
+              { name: "a", description: "Rechenweg angeben", max_points: 2.5, optional: false },
+            ],
             max_points: 2.5,
           },
         ],
@@ -563,6 +606,7 @@ describe("Oberfläche", () => {
         ],
         max_points: 2.5,
         with_notes: false,
+        variants: [],
         archived: false,
         created_at: "2026-09-15T06:39:51Z",
       };
@@ -571,10 +615,14 @@ describe("Oberfläche", () => {
     function maxResult(): StudentResult {
       return {
         student: student("s1", "a", "Muster", "Max"),
-        groups: [{ scores: [{ points: null, note: "" }], points: 0 }],
+        groups: [
+          { scores: [{ points: null, note: "", omitted: false }], points: 0, max_points: 2.5 },
+        ],
         total: 0,
         grade: null,
         remark: "",
+        variant: null,
+        max_points: 2.5,
       };
     }
 
@@ -613,7 +661,9 @@ describe("Oberfläche", () => {
       expect(input.groups).toEqual([
         {
           name: "Aufgabe 1",
-          items: [{ name: "a", description: "Rechenweg angeben", max_points: 2.5 }],
+          items: [
+            { name: "a", description: "Rechenweg angeben", max_points: 2.5, optional: false },
+          ],
         },
       ]);
       // Sechs vorbelegte Noten; nur die 6 beginnt bei 0, die 1 bei dem, was getippt wurde.
@@ -1075,6 +1125,94 @@ describe("Oberfläche", () => {
 
       await user.click(screen.getByRole("button", { name: "Endgültig löschen" }));
       await waitFor(() => expect(commands("exam_delete")[0]?.args).toEqual({ id: "e1" }));
+    });
+
+    it("dupliziert eine Prüfung und öffnet die Kopie", async () => {
+      const user = userEvent.setup();
+      classes = [cls("a", { name: "7a", year: 2025 })];
+      exams = [savedExam()];
+      render(<App />);
+
+      await openExams(user);
+      await user.click(await screen.findByRole("button", { name: /Klassenarbeit/ }));
+      await user.click(screen.getByRole("button", { name: "Duplizieren" }));
+
+      await waitFor(() => expect(commands("exam_duplicate")[0]?.args).toEqual({ id: "e1" }));
+      expect(
+        await screen.findByDisplayValue("Klassenarbeit (Kopie)", undefined, { timeout: 2000 }),
+      ).toBeTruthy();
+      expect(screen.getByRole("status").textContent).toContain("Kopiert: Klassenarbeit (Kopie)");
+    });
+
+    it("legt eine Variante für einen optionalen Punkt an", async () => {
+      const user = userEvent.setup();
+      classes = [cls("a", { name: "7a", year: 2025 })];
+      exams = [savedExam()];
+      render(<App />);
+
+      await openExams(user);
+      await user.click(await screen.findByRole("button", { name: /Klassenarbeit/ }));
+      // Ohne optionalen Punkt gibt es keine Varianten.
+      expect(screen.queryByRole("button", { name: "Variante hinzufügen" })).toBeNull();
+
+      await user.click(screen.getByRole("checkbox", { name: "Gruppe 1 Punkt 1 optional" }));
+      await user.click(screen.getByRole("button", { name: "Variante hinzufügen" }));
+      await user.click(
+        within(screen.getByRole("group", { name: "Variante 1 entfällt" })).getByRole("checkbox", {
+          name: "a",
+        }),
+      );
+      await user.type(screen.getByRole("textbox", { name: "Variante 1 Note 2 ab" }), "1");
+      // Bezeichnung und Höchstpunkte kommen aus der Vorschau von Rust.
+      expect(await screen.findByText("Variante 1: ohne Rechtschreibung")).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+      await waitFor(() => expect(commands("exam_update")).toHaveLength(1));
+      const input = commands("exam_update")[0]?.args.input as ExamInput;
+      expect(input.groups[0]?.items[0]?.optional).toBe(true);
+      expect(input.variants).toEqual([
+        {
+          omitted: [{ group: 0, item: 0 }],
+          grades: [
+            { name: "6", from_points: 0 },
+            { name: "1", from_points: 1 },
+          ],
+        },
+      ]);
+    });
+
+    it("wählt in der Bewertung die Variante eines Schülers", async () => {
+      const user = userEvent.setup();
+      classes = [cls("a", { name: "7a", year: 2025 })];
+      exams = [
+        {
+          ...savedExam(),
+          variants: [
+            {
+              omitted: [{ group: 0, item: 0 }],
+              label: "ohne a",
+              max_points: 0,
+              grades: [{ name: "6", from_points: 0, to_points: 0 }],
+            },
+          ],
+        },
+      ];
+      results = [maxResult()];
+      render(<App />);
+
+      await openExams(user);
+      await user.click(await screen.findByRole("button", { name: /Klassenarbeit/ }));
+      await user.click(screen.getByRole("button", { name: "Bewerten" }));
+      await user.click(await screen.findByRole("button", { name: /Muster, Max/ }));
+      await user.selectOptions(screen.getByRole("combobox", { name: "Notenschlüssel" }), "0");
+
+      await waitFor(() =>
+        expect(commands("exam_variant")[0]?.args).toEqual({
+          id: "e1",
+          input: { student_id: "s1", omitted: [{ group: 0, item: 0 }] },
+        }),
+      );
+      expect(await screen.findByText("Gesamt: 0 / 18")).toBeTruthy();
     });
   });
 });

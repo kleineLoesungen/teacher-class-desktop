@@ -9,25 +9,42 @@
 //! **Eine Migration, die einmal veröffentlicht wurde, wird nie geändert.**
 //! Sie ist auf fremden Rechnern bereits gelaufen. Änderungen kommen als neue
 //! Datei mit der nächsten Nummer.
+//!
+//! Bevor eine vorhandene Datei auf einen neueren Stand gebracht wird, entsteht
+//! daneben eine **Sicherungskopie** des alten Stands (`klassen.sqlite3.v6.bak`,
+//! die Zahl ist der alte Schemastand). Gelingt die Kopie nicht, wird auch nicht
+//! migriert. Eine vorhandene Sicherung wird nie überschrieben.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use rusqlite::Connection;
-use rusqlite_migration::{M, Migrations};
+use rusqlite_migration::{M, Migrations, SchemaVersion};
 
 use crate::error::{Error, Result};
 
-static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
-    Migrations::new(vec![
-        M::up(include_str!("../migrations/0001_init.sql")),
-        M::up(include_str!("../migrations/0002_klassen.sql")),
-        M::up(include_str!("../migrations/0003_pruefungen.sql")),
-        M::up(include_str!("../migrations/0004_bewertung.sql")),
-        M::up(include_str!("../migrations/0005_archiv.sql")),
-        M::up(include_str!("../migrations/0006_abschluss.sql")),
-    ])
-});
+const SQL: [&str; 7] = [
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_klassen.sql"),
+    include_str!("../migrations/0003_pruefungen.sql"),
+    include_str!("../migrations/0004_bewertung.sql"),
+    include_str!("../migrations/0005_archiv.sql"),
+    include_str!("../migrations/0006_abschluss.sql"),
+    include_str!("../migrations/0007_varianten.sql"),
+];
+
+static MIGRATIONS: LazyLock<Migrations<'static>> =
+    LazyLock::new(|| Migrations::new(SQL.iter().map(|sql| M::up(sql)).collect()));
+
+/// Der Schemastand, den dieses Programm herstellt.
+pub const SCHEMA_VERSION: usize = SQL.len();
+
+/// Wo die Sicherung des Schemastands `version` von `db_file` liegt.
+pub fn backup_file(db_file: &Path, version: usize) -> PathBuf {
+    let mut name = db_file.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".v{version}.bak"));
+    db_file.with_file_name(name)
+}
 
 /// Öffnet die Datei, legt sie bei Bedarf an und bringt das Schema auf Stand.
 pub fn open(path: &Path) -> Result<Connection> {
@@ -42,8 +59,34 @@ pub fn open(path: &Path) -> Result<Connection> {
     // Oberfläche und Kommandozeile gleichzeitig laufen können, ist das der
     // Unterschied zwischen "geht" und "database is locked".
     conn.pragma_update(None, "journal_mode", "WAL")?;
+    backup_before_migration(&conn, path)?;
     prepare(&mut conn)?;
     Ok(conn)
+}
+
+/// Sichert eine Datei mit Daten, bevor eine neue Migration sie ändert.
+/// `VACUUM INTO` schreibt einen in sich stimmigen Stand, auch im WAL-Betrieb.
+fn backup_before_migration(conn: &Connection, path: &Path) -> Result<()> {
+    let version = match MIGRATIONS.current_version(conn)? {
+        SchemaVersion::Inside(v) => v.get(),
+        // Neue, leere Datei (nichts zu sichern) oder ein Stand aus einer
+        // neueren Fassung (dann bricht die Migration ohnehin ab).
+        SchemaVersion::NoneSet | SchemaVersion::Outside(_) => return Ok(()),
+    };
+    if version >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    let backup = backup_file(path, version);
+    if backup.exists() {
+        return Ok(());
+    }
+    let target = backup.to_str().ok_or_else(|| Error::Io {
+        path: backup.clone(),
+        source: std::io::Error::other("Pfad ist kein gültiger Text"),
+    })?;
+    conn.execute("VACUUM INTO ?1", [target])?;
+    tracing::info!(file = %backup.display(), version, "Datenbank vor der Migration gesichert");
+    Ok(())
 }
 
 /// Eine leere Datenbank im Arbeitsspeicher. Für Tests.

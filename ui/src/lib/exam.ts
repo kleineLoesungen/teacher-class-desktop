@@ -4,11 +4,19 @@
 // „2,“ tippbar bleiben. Beim Abschicken wird der Text zur Zahl. Ob die Zahl
 // gültig ist (größer 0, ganze oder halbe Punkte, …), entscheidet Rust.
 
-import type { Exam, ExamInput } from "../bindings";
+import type { Exam, ExamInput, ItemRef } from "../bindings";
 
-export type ItemDraft = { name: string; description: string; max: string };
+export type ItemDraft = {
+  name: string;
+  description: string;
+  max: string;
+  /** Kann bei einzelnen Schülern entfallen (Notenschlüssel-Variante). */
+  optional: boolean;
+};
 export type GroupDraft = { name: string; items: ItemDraft[] };
 export type GradeDraft = { name: string; from: string };
+/** Eine Notenschlüssel-Variante: entfallende optionale Punkte und ihre Matrix. */
+export type VariantDraft = { omitted: ItemRef[]; grades: GradeDraft[] };
 
 export type ExamDraft = {
   name: string;
@@ -17,10 +25,11 @@ export type ExamDraft = {
   grades: GradeDraft[];
   /** Ob zu jedem Prüfkriterium eine Begründung gepflegt wird. */
   with_notes: boolean;
+  variants: VariantDraft[];
 };
 
 export function emptyItemDraft(): ItemDraft {
-  return { name: "", description: "", max: "" };
+  return { name: "", description: "", max: "", optional: false };
 }
 
 /** Die üblichen Noten 1 bis 6. Nur die 6 beginnt von vornherein bei 0. */
@@ -33,6 +42,7 @@ export function emptyExamDraft(): ExamDraft {
     groups: [{ name: "", items: [emptyItemDraft()] }],
     grades: DEFAULT_GRADES.map((name) => ({ name, from: name === "6" ? "0" : "" })),
     with_notes: false,
+    variants: [],
   };
 }
 
@@ -57,11 +67,16 @@ export function draftFromExam(exam: Exam): ExamDraft {
         name: i.name,
         description: i.description,
         max: formatPoints(i.max_points),
+        optional: i.optional,
       })),
     })),
     // Rust liefert die Matrix aufsteigend nach „ab“; die Reihenfolge bleibt.
     grades: exam.grades.map((g) => ({ name: g.name, from: formatPoints(g.from_points) })),
     with_notes: exam.with_notes,
+    variants: exam.variants.map((v) => ({
+      omitted: v.omitted.map((r) => ({ ...r })),
+      grades: v.grades.map((g) => ({ name: g.name, from: formatPoints(g.from_points) })),
+    })),
   };
 }
 
@@ -85,10 +100,104 @@ export function toExamInput(draft: ExamDraft): ExamInput {
         name: i.name,
         description: i.description,
         max_points: parsePoints(i.max),
+        optional: i.optional,
       })),
     })),
     grades: draft.grades.map((g) => ({ name: g.name, from_points: parsePoints(g.from) })),
     with_notes: draft.with_notes,
+    variants: draft.variants.map((v) => ({
+      omitted: v.omitted,
+      grades: v.grades.map((g) => ({ name: g.name, from_points: parsePoints(g.from) })),
+    })),
+  };
+}
+
+/** Eine neue Variante: die Notennamen der Hauptmatrix, „ab“ noch leer
+ *  (bis auf die niedrigste Note, die bei 0 beginnt). */
+export function emptyVariantDraft(draft: ExamDraft): VariantDraft {
+  const lowest = draft.grades.findIndex((g) => parsePoints(g.from) === 0);
+  return {
+    omitted: [],
+    grades: draft.grades.map((g, i) => ({ name: g.name, from: i === lowest ? "0" : "" })),
+  };
+}
+
+/** Die optionalen Punkte des Entwurfs mit ihrer Stelle. */
+export function optionalItems(draft: ExamDraft): { at: ItemRef; name: string }[] {
+  return draft.groups.flatMap((g, group) =>
+    g.items.flatMap((item, i) =>
+      item.optional ? [{ at: { group, item: i }, name: item.name || `Punkt ${i + 1}` }] : [],
+    ),
+  );
+}
+
+export function sameRef(a: ItemRef, b: ItemRef): boolean {
+  return a.group === b.group && a.item === b.item;
+}
+
+/**
+ * Die Varianten nach einer Änderung am Schema nachziehen: Punkte werden über
+ * ihre Stelle bezeichnet. `map` gibt die neue Stelle oder `null`, wenn der
+ * Punkt nicht mehr da (oder nicht mehr optional) ist. Eine Variante, die dabei
+ * leer wird, bleibt stehen — Rust meldet sie, und die Matrix geht nicht verloren.
+ */
+export function remapVariants(
+  variants: VariantDraft[],
+  map: (at: ItemRef) => ItemRef | null,
+): VariantDraft[] {
+  return variants.map((v) => ({
+    ...v,
+    omitted: v.omitted.flatMap((at) => {
+      const next = map(at);
+      return next ? [next] : [];
+    }),
+  }));
+}
+
+/** Entfernt einen Punkt aus dem Entwurf; die Varianten rücken nach. */
+export function removeItem(draft: ExamDraft, gi: number, ii: number): ExamDraft {
+  return {
+    ...draft,
+    groups: draft.groups.map((g, i) =>
+      i === gi ? { ...g, items: g.items.filter((_, j) => j !== ii) } : g,
+    ),
+    variants: remapVariants(draft.variants, (at) => {
+      if (at.group !== gi || at.item < ii) return at;
+      return at.item === ii ? null : { group: gi, item: at.item - 1 };
+    }),
+  };
+}
+
+/** Entfernt eine Gruppe aus dem Entwurf; die Varianten rücken nach. */
+export function removeGroup(draft: ExamDraft, gi: number): ExamDraft {
+  return {
+    ...draft,
+    groups: draft.groups.filter((_, i) => i !== gi),
+    variants: remapVariants(draft.variants, (at) => {
+      if (at.group < gi) return at;
+      return at.group === gi ? null : { group: at.group - 1, item: at.item };
+    }),
+  };
+}
+
+/** Markiert einen Punkt als optional oder nicht. Ein Punkt, der nicht mehr
+ *  optional ist, verschwindet aus den Varianten. */
+export function setOptional(
+  draft: ExamDraft,
+  gi: number,
+  ii: number,
+  optional: boolean,
+): ExamDraft {
+  return {
+    ...draft,
+    groups: draft.groups.map((g, i) =>
+      i === gi
+        ? { ...g, items: g.items.map((item, j) => (j === ii ? { ...item, optional } : item)) }
+        : g,
+    ),
+    variants: optional
+      ? draft.variants
+      : remapVariants(draft.variants, (at) => (at.group === gi && at.item === ii ? null : at)),
   };
 }
 

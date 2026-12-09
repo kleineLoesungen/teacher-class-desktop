@@ -8,8 +8,12 @@
 //! Blätter:
 //!
 //! * **Bewertung** — Prüfungsschema (Gruppen, Punkte, Beschreibungen,
-//!   Höchstpunktzahlen, Summen) und Bewertungsmatrix (Note, ab, bis). „ab“ und
-//!   die Höchstpunktzahlen sind Eingaben, alles andere Formeln.
+//!   Höchstpunktzahlen, Summen, „optional“) und Bewertungsmatrix (Note, ab,
+//!   bis). „ab“ und die Höchstpunktzahlen sind Eingaben, alles andere Formeln.
+//!   Darunter je **Variante** (entfallende optionale Punkte) eine eigene
+//!   Matrix mit eigener Gesamtpunktzahl. Ein entfallender Punkt steht beim
+//!   Schüler als Text „entfällt“ (zählt in keiner Summe), seine Note kommt aus
+//!   der Matrix seiner Variante.
 //! * **je Klasse ein Blatt** (Blattname `7a (2025)`). Bei Prüfungen mit
 //!   Begründungen (`with_notes`) als **Kacheln**: je Schüler ein Block mit
 //!   Punkten, Begründungen, Summen, Note und Abschluss-Satz, Seitenumbruch
@@ -33,11 +37,14 @@ use uuid::Uuid;
 
 use crate::class;
 use crate::error::{Error, Result, Validator};
-use crate::exam::{self, Exam};
+use crate::exam::{self, Exam, ItemRef};
 use crate::grading::{self, StudentResult};
 
 /// Blattname der Bewertung.
 pub const SHEET_GRADING: &str = "Bewertung";
+
+/// Steht beim Schüler statt Punkten, wenn der Punkt für ihn entfällt.
+pub const OMITTED: &str = "entfällt";
 
 impl From<XlsxError> for Error {
     fn from(err: XlsxError) -> Self {
@@ -160,25 +167,26 @@ struct GradingRefs {
     item_rows: Vec<Vec<u32>>,
     /// Zelle der Gesamtpunktzahl.
     total: (u32, u16),
-    /// Zeilen der Matrix, aufsteigend nach „ab“ (Spalte A Note, B ab, C bis).
-    matrix_first: u32,
-    matrix_last: u32,
+    /// Die Hauptmatrix.
+    matrix: Matrix,
+    /// Je Variante ihre Matrix.
+    variants: Vec<Matrix>,
 }
 
-impl GradingRefs {
-    fn name_range(&self) -> String {
-        format!(
-            "{SHEET_GRADING}!{}:{}",
-            row_col_to_cell_absolute(self.matrix_first, 0),
-            row_col_to_cell_absolute(self.matrix_last, 0)
-        )
-    }
+/// Eine Bewertungsmatrix auf dem Blatt „Bewertung“: Zeilen aufsteigend nach
+/// „ab“ (Spalte A Note, B ab, C bis) und die Zelle ihrer Gesamtpunktzahl.
+struct Matrix {
+    first: u32,
+    last: u32,
+    total: (u32, u16),
+}
 
-    fn start_range(&self) -> String {
+impl Matrix {
+    fn range(&self, col: u16) -> String {
         format!(
             "{SHEET_GRADING}!{}:{}",
-            row_col_to_cell_absolute(self.matrix_first, 1),
-            row_col_to_cell_absolute(self.matrix_last, 1)
+            row_col_to_cell_absolute(self.first, col),
+            row_col_to_cell_absolute(self.last, col)
         )
     }
 
@@ -186,10 +194,24 @@ impl GradingRefs {
     fn grade_formula(&self, total_cell: &str) -> String {
         format!(
             "INDEX({},MATCH({total_cell},{},1))",
-            self.name_range(),
-            self.start_range()
+            self.range(0),
+            self.range(1)
         )
     }
+}
+
+impl GradingRefs {
+    /// Die Matrix, nach der ein Schüler bewertet wird.
+    fn matrix_of(&self, res: &StudentResult) -> &Matrix {
+        res.variant
+            .and_then(|i| self.variants.get(i as usize))
+            .unwrap_or(&self.matrix)
+    }
+}
+
+/// Ob der Punkt `gi`/`ii` für den Schüler entfällt.
+fn omitted(res: &StudentResult, gi: usize, ii: usize) -> bool {
+    res.groups[gi].scores[ii].omitted
 }
 
 /// Spalte der Note auf dem Klassenblatt als Matrix: hinter allen Punkten und
@@ -228,6 +250,7 @@ fn write_grading(
     ws.set_column_width(1, 32)?;
     ws.set_column_width(2, 16)?;
     ws.set_column_width(3, 44)?;
+    ws.set_column_width(4, 10)?;
 
     ws.write_string_with_format(0, 0, &exam.name, &st.title)?;
     let labels: Vec<String> = classes.iter().map(|(c, _)| c.label()).collect();
@@ -237,7 +260,7 @@ fn write_grading(
     let mut row = 3;
     ws.write_string_with_format(row, 0, "Prüfungsschema", &st.title)?;
     row += 1;
-    for (col, text) in ["Gruppe", "Punkt", "Max. Punkte", "Beschreibung"]
+    for (col, text) in ["Gruppe", "Punkt", "Max. Punkte", "Beschreibung", "Optional"]
         .iter()
         .enumerate()
     {
@@ -265,6 +288,11 @@ fn write_grading(
             } else {
                 ws.write_string_with_format(row, 3, &item.description, &st.wrap)?;
             }
+            if item.optional {
+                ws.write_string_with_format(row, 4, "ja", &st.calc)?;
+            } else {
+                ws.write_blank(row, 4, &st.calc)?;
+            }
             rows.push(row);
             row += 1;
         }
@@ -290,6 +318,7 @@ fn write_grading(
             &st.sum,
         )?;
         ws.write_blank(row, 3, &st.sum)?;
+        ws.write_blank(row, 4, &st.sum)?;
         sum_cells.push(row_col_to_cell(row, 2));
         item_rows.push(rows);
         row += 1;
@@ -303,6 +332,7 @@ fn write_grading(
         &st.sum,
     )?;
     ws.write_blank(row, 3, &st.sum)?;
+    ws.write_blank(row, 4, &st.sum)?;
     let total = (row, 2u16);
     row += 2;
 
@@ -393,13 +423,77 @@ fn write_grading(
         0,
         "Nur „ab“ ist eine Eingabe, „bis“ wird berechnet. Die niedrigste Note beginnt bei 0.",
     )?;
+    row += 3;
+
+    // Je Variante: Gesamtpunktzahl ohne die entfallenden Punkte, dann die Matrix.
+    let mut variants = Vec::new();
+    for variant in &exam.variants {
+        ws.write_string_with_format(
+            row,
+            0,
+            format!("Bewertungsmatrix {}", variant.label),
+            &st.title,
+        )?;
+        row += 1;
+        let cut: Vec<String> = variant
+            .omitted
+            .iter()
+            .map(|ItemRef { group, item }| {
+                row_col_to_cell(item_rows[*group as usize][*item as usize], 2)
+            })
+            .collect();
+        ws.write_string_with_format(row, 0, "Gesamtpunkte", &st.sum)?;
+        ws.write_blank(row, 1, &st.sum)?;
+        ws.write_formula_with_format(
+            row,
+            2,
+            Formula::new(format!(
+                "={}-{}",
+                row_col_to_cell(total.0, total.1),
+                cut.join("-")
+            )),
+            &st.sum,
+        )?;
+        let variant_total = (row, 2u16);
+        row += 1;
+        for (col, text) in ["Note", "ab (Punkte)", "bis (Punkte)"].iter().enumerate() {
+            ws.write_string_with_format(row, col as u16, *text, &st.head)?;
+        }
+        row += 1;
+        let first = row;
+        let last_index = variant.grades.len() - 1;
+        for (i, grade) in variant.grades.iter().enumerate() {
+            match grade.name.parse::<f64>() {
+                Ok(n) => ws.write_number_with_format(row, 0, n, &st.label)?,
+                Err(_) => ws.write_string_with_format(row, 0, &grade.name, &st.label)?,
+            };
+            ws.write_number_with_format(row, 1, grade.from_points, &st.input)?;
+            let to = if i == last_index {
+                format!("={}", row_col_to_cell(variant_total.0, variant_total.1))
+            } else {
+                format!("={}-0.5", row_col_to_cell(row + 1, 1))
+            };
+            ws.write_formula_with_format(row, 2, Formula::new(to), &st.calc)?;
+            row += 1;
+        }
+        variants.push(Matrix {
+            first,
+            last: row - 1,
+            total: variant_total,
+        });
+        row += 1;
+    }
 
     Ok(GradingRefs {
         group_names,
         item_rows,
         total,
-        matrix_first,
-        matrix_last,
+        matrix: Matrix {
+            first: matrix_first,
+            last: matrix_last,
+            total,
+        },
+        variants,
     })
 }
 
@@ -428,7 +522,11 @@ fn write_class_tiles(
         if row > 0 {
             ws.set_page_breaks(&[row])?;
         }
-        ws.merge_range(row, 0, row, 4, &res.student.label(), &st.tile_title)?;
+        let title = match res.variant.and_then(|i| exam.variants.get(i as usize)) {
+            Some(v) => format!("{} — {}", res.student.label(), v.label),
+            None => res.student.label(),
+        };
+        ws.merge_range(row, 0, row, 4, &title, &st.tile_title)?;
         row += 1;
         for (col, text) in ["Gruppe", "Punkt", "Max. Punkte", "Punkte", "Begründung"]
             .iter()
@@ -465,6 +563,9 @@ fn write_class_tiles(
                 )?;
                 let score = &res.groups[gi].scores[ii];
                 match score.points {
+                    _ if score.omitted => {
+                        ws.write_string_with_format(row, 3, OMITTED, &st.input)?
+                    }
                     Some(p) => ws.write_number_with_format(row, 3, p, &st.input)?,
                     None => ws.write_blank(row, 3, &st.input)?,
                 };
@@ -490,18 +591,25 @@ fn write_class_tiles(
                 Formula::new(format!(r#"="Summe "&{}"#, grading_ref(gr, gc))),
                 &st.sum,
             )?;
-            for col in [2u16, 3] {
-                ws.write_formula_with_format(
-                    row,
-                    col,
-                    Formula::new(format!(
-                        "SUM({}:{})",
-                        row_col_to_cell(first, col),
-                        row_col_to_cell(row - 1, col)
-                    )),
-                    &st.sum,
-                )?;
-            }
+            // Max. Punkte der Gruppe ohne die entfallenden Punkte: SUMIF über die
+            // Punktespalte, die dort „entfällt“ trägt.
+            let points = format!(
+                "{}:{}",
+                row_col_to_cell(first, 3),
+                row_col_to_cell(row - 1, 3)
+            );
+            let max = format!(
+                "{}:{}",
+                row_col_to_cell(first, 2),
+                row_col_to_cell(row - 1, 2)
+            );
+            let max_formula = if (0..group.items.len()).any(|ii| omitted(res, gi, ii)) {
+                format!(r#"SUMIF({points},"<>{OMITTED}",{max})"#)
+            } else {
+                format!("SUM({max})")
+            };
+            ws.write_formula_with_format(row, 2, Formula::new(max_formula), &st.sum)?;
+            ws.write_formula_with_format(row, 3, Formula::new(format!("SUM({points})")), &st.sum)?;
             ws.write_blank(row, 4, &st.sum)?;
             sum_cells.push(row_col_to_cell(row, 3));
             row += 1;
@@ -510,10 +618,11 @@ fn write_class_tiles(
         // Gesamtpunkte
         ws.write_blank(row, 0, &st.sum)?;
         ws.write_string_with_format(row, 1, "Gesamt", &st.sum)?;
+        let matrix = g.matrix_of(res);
         ws.write_formula_with_format(
             row,
             2,
-            Formula::new(format!("={}", grading_ref(g.total.0, g.total.1))),
+            Formula::new(format!("={}", grading_ref(matrix.total.0, matrix.total.1))),
             &st.sum,
         )?;
         ws.write_formula_with_format(
@@ -536,7 +645,7 @@ fn write_class_tiles(
             Formula::new(format!(
                 r#"=IF(COUNT({})=0,"",{})"#,
                 point_ranges.join(","),
-                g.grade_formula(&total_cell)
+                matrix.grade_formula(&total_cell)
             )),
             &st.sum,
         )?;
@@ -600,6 +709,9 @@ fn write_class(
             for (r, res) in results.iter().enumerate() {
                 let row = first + r as u32;
                 match res.groups[gi].scores[ii].points {
+                    _ if omitted(res, gi, ii) => {
+                        ws.write_string_with_format(row, col, OMITTED, &st.input)?
+                    }
                     Some(p) => ws.write_number_with_format(row, col, p, &st.input)?,
                     None => ws.write_blank(row, col, &st.input)?,
                 };
@@ -670,8 +782,8 @@ fn write_class(
     )?;
     ws.write_blank(2, grade_col, &st.sum)?;
 
-    for r in 0..student_count as u32 {
-        let row = first + r;
+    for (r, res) in results.iter().enumerate() {
+        let row = first + r as u32;
         let sums: Vec<String> = sum_cols.iter().map(|c| row_col_to_cell(row, *c)).collect();
         ws.write_formula_with_format(
             row,
@@ -698,7 +810,7 @@ fn write_class(
             Formula::new(format!(
                 r#"=IF(COUNT({})=0,"",{})"#,
                 ranges.join(","),
-                g.grade_formula(&total_cell)
+                g.matrix_of(res).grade_formula(&total_cell)
             )),
             &st.sum,
         )?;
@@ -707,7 +819,7 @@ fn write_class(
     // Der Abschluss-Satz steht (sobald einer eingetragen ist) **hinter** der
     // Note, damit die Notenspalte, auf die das Blatt „Bewertung“ zählt, an ihrer
     // Stelle bleibt. Ein Wert, keine Formel.
-    let next = grade_col + 1;
+    let mut next = grade_col + 1;
     if results.iter().any(|r| !r.remark.is_empty()) {
         ws.set_column_width(next, 34)?;
         ws.write_blank(0, next, &st.head)?;
@@ -720,6 +832,21 @@ fn write_class(
             } else {
                 ws.write_string_with_format(row, next, &res.remark, &st.wrap)?;
             }
+        }
+        next += 1;
+    }
+    // Welche Matrix gilt (sobald ein Schüler eine Variante hat), ganz hinten.
+    if results.iter().any(|r| r.variant.is_some()) {
+        ws.set_column_width(next, 28)?;
+        ws.write_blank(0, next, &st.head)?;
+        ws.write_string_with_format(1, next, "Notenschlüssel", &st.head)?;
+        ws.write_blank(2, next, &st.sum)?;
+        for (r, res) in results.iter().enumerate() {
+            let row = first + r as u32;
+            match res.variant.and_then(|i| exam.variants.get(i as usize)) {
+                Some(v) => ws.write_string_with_format(row, next, &v.label, &st.label)?,
+                None => ws.write_blank(row, next, &st.label)?,
+            };
         }
     }
 

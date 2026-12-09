@@ -15,8 +15,18 @@
 //! `with_notes` gesetzt, wird zu jedem Punkt auch eine Begründung gepflegt
 //! (siehe [`crate::grading`]).
 //!
+//! * **Optionale Punkte und Varianten:** Ein Punkt kann `optional` sein, also
+//!   bei einzelnen Schülern entfallen (z. B. Rechtschreibung). Eine
+//!   **Variante** ist eine Kombination entfallender optionaler Punkte mit
+//!   eigener Bewertungsmatrix, für dieselben Regeln wie die Hauptmatrix, nur
+//!   mit der kleineren Gesamtpunktzahl. Dass alle Punkte zählen, ist die
+//!   Hauptmatrix (`grades`). Eine Kombination ohne Variante gibt es nicht: Ein
+//!   Schüler bekommt eine der angelegten Varianten ([`crate::grading::set_variant`]).
+//!   Punkte sind wie in der Bewertung über ihre **Stelle** bezeichnet ([`ItemRef`]).
+//!
 //! Eine Prüfung wird immer als Ganzes angelegt oder ersetzt (`ExamInput`);
-//! es gibt keine einzelnen Änderungen an Gruppen oder Noten.
+//! es gibt keine einzelnen Änderungen an Gruppen oder Noten. [`duplicate`]
+//! legt eine Kopie ohne Bewertung an, die sich ihre Vorlage merkt.
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -33,7 +43,17 @@ pub const POINTS_MAX: f64 = 1000.0;
 /// Längste Beschreibung eines Prüfkriteriums.
 pub const DESCRIPTION_MAX: usize = 500;
 
+/// Angehängt an den Namen einer Kopie; der Name bleibt in [`NAME_MAX`].
+const COPY_SUFFIX: &str = " (Kopie)";
+
 // --- Ausgabe ---------------------------------------------------------------
+
+/// Die Stelle eines Punktes im Schema: Gruppe und Punkt, beide nullbasiert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+pub struct ItemRef {
+    pub group: u32,
+    pub item: u32,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct Item {
@@ -41,6 +61,8 @@ pub struct Item {
     /// Optional, leer = keine.
     pub description: String,
     pub max_points: f64,
+    /// Kann bei einzelnen Schülern entfallen (siehe Moduldoku).
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -59,6 +81,20 @@ pub struct Grade {
     pub to_points: f64,
 }
 
+/// Eine Notenschlüssel-Variante: welche optionalen Punkte entfallen, und die
+/// Matrix dazu.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct Variant {
+    /// Die entfallenden Punkte, aufsteigend. Nie leer.
+    pub omitted: Vec<ItemRef>,
+    /// Zum Anzeigen, z. B. „ohne Rechtschreibung“. Berechnet.
+    pub label: String,
+    /// Gesamtpunktzahl ohne die entfallenden Punkte. Berechnet.
+    pub max_points: f64,
+    /// Aufsteigend nach „ab“, „bis“ berechnet wie in der Hauptmatrix.
+    pub grades: Vec<Grade>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct Exam {
     pub id: Uuid,
@@ -71,6 +107,8 @@ pub struct Exam {
     pub max_points: f64,
     /// Ob zu jedem Prüfkriterium eine Begründung gepflegt wird.
     pub with_notes: bool,
+    /// Notenschlüssel-Varianten; leer, wenn immer alle Punkte zählen.
+    pub variants: Vec<Variant>,
     /// Archivierte Prüfungen blendet die Oberfläche aus; gelöscht sind sie nicht.
     pub archived: bool,
     #[serde(with = "crate::timestamp::serde_rfc3339")]
@@ -86,6 +124,8 @@ pub struct ItemInput {
     #[serde(default)]
     pub description: String,
     pub max_points: f64,
+    #[serde(default)]
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, TS)]
@@ -100,6 +140,14 @@ pub struct GradeInput {
     pub from_points: f64,
 }
 
+/// Eine Variante, ungeprüft. Die Stellen beziehen sich auf `groups` derselben
+/// Eingabe.
+#[derive(Debug, Clone, Default, Deserialize, TS)]
+pub struct VariantInput {
+    pub omitted: Vec<ItemRef>,
+    pub grades: Vec<GradeInput>,
+}
+
 /// Was von außen hereinkommt — ungeprüft.
 #[derive(Debug, Clone, Default, Deserialize, TS)]
 pub struct ExamInput {
@@ -110,6 +158,114 @@ pub struct ExamInput {
     /// Ob zu jedem Prüfkriterium eine Begründung gepflegt wird.
     #[serde(default)]
     pub with_notes: bool,
+    #[serde(default)]
+    pub variants: Vec<VariantInput>,
+}
+
+impl Exam {
+    /// Die gespeicherte Prüfung wieder als Eingabe, z. B. für eine Kopie.
+    pub fn to_input(&self) -> ExamInput {
+        let grades = |list: &[Grade]| {
+            list.iter()
+                .map(|g| GradeInput {
+                    name: g.name.clone(),
+                    from_points: g.from_points,
+                })
+                .collect()
+        };
+        ExamInput {
+            name: self.name.clone(),
+            class_ids: self.class_ids.clone(),
+            groups: self
+                .groups
+                .iter()
+                .map(|g| GroupInput {
+                    name: g.name.clone(),
+                    items: g
+                        .items
+                        .iter()
+                        .map(|i| ItemInput {
+                            name: i.name.clone(),
+                            description: i.description.clone(),
+                            max_points: i.max_points,
+                            optional: i.optional,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            grades: grades(&self.grades),
+            with_notes: self.with_notes,
+            variants: self
+                .variants
+                .iter()
+                .map(|v| VariantInput {
+                    omitted: v.omitted.clone(),
+                    grades: grades(&v.grades),
+                })
+                .collect(),
+        }
+    }
+
+    /// Die Variante zu dieser Kombination entfallender Punkte (aufsteigend).
+    pub fn variant_index(&self, omitted: &[ItemRef]) -> Option<usize> {
+        self.variants.iter().position(|v| v.omitted == omitted)
+    }
+
+    /// Ob der Punkt an dieser Stelle optional ist.
+    pub fn is_optional(&self, at: ItemRef) -> bool {
+        self.groups
+            .get(at.group as usize)
+            .and_then(|g| g.items.get(at.item as usize))
+            .is_some_and(|i| i.optional)
+    }
+}
+
+/// Die Kombination als Text, wie sie in der Datenbank steht: „0:2,1:0“.
+pub(crate) fn omitted_key(refs: &[ItemRef]) -> String {
+    refs.iter()
+        .map(|r| format!("{}:{}", r.group, r.item))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Umkehrung von [`omitted_key`]; Unlesbares wird übergangen.
+pub(crate) fn parse_omitted(text: &str) -> Vec<ItemRef> {
+    let mut refs: Vec<ItemRef> = text
+        .split(',')
+        .filter_map(|part| {
+            let (g, i) = part.split_once(':')?;
+            Some(ItemRef {
+                group: g.trim().parse().ok()?,
+                item: i.trim().parse().ok()?,
+            })
+        })
+        .collect();
+    refs.sort();
+    refs.dedup();
+    refs
+}
+
+/// „ohne Rechtschreibung, Zusatz“ aus (Gruppenname, Punktnamen) je Gruppe.
+/// Tragen zwei Punkte der Prüfung denselben Namen, steht der Gruppenname davor.
+fn variant_label(groups: &[(&str, Vec<&str>)], omitted: &[ItemRef]) -> String {
+    let parts: Vec<String> = omitted
+        .iter()
+        .filter_map(|r| {
+            let (group, items) = groups.get(r.group as usize)?;
+            let item = *items.get(r.item as usize)?;
+            let same = groups
+                .iter()
+                .flat_map(|(_, items)| items)
+                .filter(|n| **n == item)
+                .count();
+            Some(if same > 1 {
+                format!("{group} {item}")
+            } else {
+                item.to_string()
+            })
+        })
+        .collect();
+    format!("ohne {}", parts.join(", "))
 }
 
 /// Halbpunkte als ganze Zahl, falls `points` ein Vielfaches von 0,5 ist.
@@ -125,6 +281,9 @@ pub(crate) fn from_half(half: i64) -> f64 {
     half as f64 / 2.0
 }
 
+/// Eine Matrix: Notenname und „ab“ in Halbpunkten.
+type CleanGrades = Vec<(String, i64)>;
+
 /// Geprüft und in Halbpunkten.
 struct Clean {
     name: String,
@@ -133,12 +292,85 @@ struct Clean {
     groups: Vec<(String, Vec<CleanItem>)>,
     /// Aufsteigend nach `from_half`.
     grades: Vec<(String, i64)>,
+    /// Entfallende Punkte (aufsteigend) und Matrix je Variante.
+    variants: Vec<(Vec<ItemRef>, CleanGrades)>,
 }
 
 struct CleanItem {
     name: String,
     description: String,
     half: i64,
+    optional: bool,
+}
+
+/// Prüft eine Bewertungsmatrix gegen die Gesamtpunktzahl `total` (`None`, wenn
+/// das Schema fehlerhaft ist). `prefix` steht vor jeder Meldung, z. B. der Name
+/// der Variante. Aufsteigend nach „ab“.
+fn clean_grades(
+    v: &mut Validator,
+    field: &'static str,
+    prefix: &str,
+    input: Vec<GradeInput>,
+    total: Option<i64>,
+) -> Vec<(String, i64)> {
+    v.require(
+        !input.is_empty(),
+        field,
+        format!("{prefix}mindestens eine Note nötig"),
+    );
+    let mut grades: Vec<(String, i64)> = Vec::new();
+    for (n, grade) in input.into_iter().enumerate() {
+        let gname = grade.name.trim().to_string();
+        let pos = n + 1;
+        v.require(
+            !gname.is_empty(),
+            field,
+            format!("{prefix}Note {pos}: Name darf nicht leer sein"),
+        );
+        match to_half(grade.from_points) {
+            Some(h) if h >= 0 => {
+                if let Some(total) = total
+                    && h > total
+                {
+                    v.add(
+                        field,
+                        format!(
+                            "{prefix}Note „{gname}“: ab {} liegt über der Gesamtpunktzahl {}",
+                            from_half(h),
+                            from_half(total)
+                        ),
+                    );
+                }
+                grades.push((gname, h));
+            }
+            _ => v.add(
+                field,
+                format!(
+                    "{prefix}Note „{gname}“: „ab“ muss 0 oder mehr sein, in ganzen oder halben \
+                     Punkten"
+                ),
+            ),
+        }
+    }
+    grades.sort_by_key(|g| g.1);
+    for pair in grades.windows(2) {
+        v.require(
+            pair[0].1 != pair[1].1,
+            field,
+            format!(
+                "{prefix}„{}“ und „{}“ beginnen beide bei {} Punkten",
+                pair[0].0,
+                pair[1].0,
+                from_half(pair[0].1)
+            ),
+        );
+    }
+    v.require(
+        grades.first().is_none_or(|g| g.1 == 0),
+        field,
+        format!("{prefix}die niedrigste Note muss bei 0 Punkten beginnen"),
+    );
+    grades
 }
 
 impl ExamInput {
@@ -215,6 +447,7 @@ impl ExamInput {
                             name: iname,
                             description,
                             half: h,
+                            optional: item.optional,
                         });
                     }
                     _ => v.add(
@@ -232,60 +465,69 @@ impl ExamInput {
         // Ist das Schema fehlerhaft, stimmt die Gesamtpunktzahl nicht — dann
         // wäre „ab liegt darüber“ ein Folgefehler, den niemand versteht.
         let schema_ok = v.count() == errors_before;
-        v.require(
-            !self.grades.is_empty(),
+        let grades = clean_grades(
+            &mut v,
             "grades",
-            "mindestens eine Note nötig",
+            "",
+            self.grades,
+            schema_ok.then_some(total),
         );
-        let mut grades: Vec<(String, i64)> = Vec::new();
-        for (n, grade) in self.grades.into_iter().enumerate() {
-            let gname = grade.name.trim().to_string();
-            let pos = n + 1;
+
+        let names: Vec<(&str, Vec<&str>)> = groups
+            .iter()
+            .map(|(g, items)| {
+                (
+                    g.as_str(),
+                    items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let mut variants: Vec<(Vec<ItemRef>, CleanGrades)> = Vec::new();
+        for (n, variant) in self.variants.into_iter().enumerate() {
+            let mut omitted = variant.omitted;
+            omitted.sort();
+            omitted.dedup();
+            let label = variant_label(&names, &omitted);
+            let prefix = format!("Variante {} ({label}): ", n + 1);
             v.require(
-                !gname.is_empty(),
-                "grades",
-                format!("Note {pos}: Name darf nicht leer sein"),
-            );
-            match to_half(grade.from_points) {
-                Some(h) if h >= 0 => {
-                    if schema_ok && h > total {
-                        v.add(
-                            "grades",
-                            format!(
-                                "Note „{gname}“: ab {} liegt über der Gesamtpunktzahl {}",
-                                from_half(h),
-                                from_half(total)
-                            ),
-                        );
-                    }
-                    grades.push((gname, h));
-                }
-                _ => v.add(
-                    "grades",
-                    format!(
-                        "Note „{gname}“: „ab“ muss 0 oder mehr sein, in ganzen oder halben Punkten"
-                    ),
-                ),
-            }
-        }
-        grades.sort_by_key(|g| g.1);
-        for pair in grades.windows(2) {
-            v.require(
-                pair[0].1 != pair[1].1,
-                "grades",
+                !omitted.is_empty(),
+                "variants",
                 format!(
-                    "„{}“ und „{}“ beginnen beide bei {} Punkten",
-                    pair[0].0,
-                    pair[1].0,
-                    from_half(pair[0].1)
+                    "Variante {}: mindestens einen optionalen Punkt weglassen",
+                    n + 1
                 ),
             );
+            let mut cut: i64 = 0;
+            for r in &omitted {
+                let item = groups
+                    .get(r.group as usize)
+                    .and_then(|(_, items)| items.get(r.item as usize));
+                match item {
+                    Some(item) if item.optional => cut += item.half,
+                    _ => v.add(
+                        "variants",
+                        format!(
+                            "{prefix}Gruppe {}, Punkt {} ist kein optionaler Punkt",
+                            r.group as u64 + 1,
+                            r.item as u64 + 1
+                        ),
+                    ),
+                }
+            }
+            v.require(
+                variants.iter().all(|(other, _)| *other != omitted),
+                "variants",
+                format!("{prefix}diese Kombination gibt es schon"),
+            );
+            let grades = clean_grades(
+                &mut v,
+                "variants",
+                &prefix,
+                variant.grades,
+                schema_ok.then_some(total - cut),
+            );
+            variants.push((omitted, grades));
         }
-        v.require(
-            grades.first().is_none_or(|g| g.1 == 0),
-            "grades",
-            "die niedrigste Note muss bei 0 Punkten beginnen",
-        );
         v.finish()?;
 
         Ok(Clean {
@@ -294,6 +536,7 @@ impl ExamInput {
             with_notes: self.with_notes,
             groups,
             grades,
+            variants,
         })
     }
 }
@@ -314,32 +557,32 @@ pub struct Preview {
     /// Je Note (in der Reihenfolge der Eingabe): das „bis“, oder `None`, wenn
     /// das „ab“ ungültig ist oder eine andere Note bei demselben „ab“ beginnt.
     pub grade_to_points: Vec<Option<f64>>,
+    /// Je Variante (in der Reihenfolge der Eingabe).
+    pub variants: Vec<VariantPreview>,
 }
 
-/// Rechnet den Entwurf durch, ohne ihn zu prüfen oder zu speichern.
-pub fn preview(input: &ExamInput) -> Preview {
-    let mut total: i64 = 0;
-    let group_max_points = input
-        .groups
-        .iter()
-        .map(|g| {
-            let sum: i64 = g
-                .items
-                .iter()
-                .filter(|i| i.max_points <= POINTS_MAX)
-                .filter_map(|i| to_half(i.max_points).filter(|h| *h > 0))
-                .sum();
-            total += sum;
-            from_half(sum)
-        })
-        .collect();
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct VariantPreview {
+    /// „ohne Rechtschreibung“; leer, solange kein Punkt weggelassen ist.
+    pub label: String,
+    /// Gesamtpunktzahl ohne die weggelassenen Punkte.
+    pub max_points: f64,
+    /// Wie [`Preview::grade_to_points`], gegen `max_points`.
+    pub grade_to_points: Vec<Option<f64>>,
+}
 
-    let froms: Vec<Option<i64>> = input
-        .grades
+/// Gültige Halbpunkte eines Punktes der Eingabe, sonst `None`.
+fn input_half(item: &ItemInput) -> Option<i64> {
+    to_half(item.max_points).filter(|h| *h > 0 && item.max_points <= POINTS_MAX)
+}
+
+/// Das „bis“ je Note, wie in [`Preview::grade_to_points`] beschrieben.
+fn preview_to_points(grades: &[GradeInput], total: i64) -> Vec<Option<f64>> {
+    let froms: Vec<Option<i64>> = grades
         .iter()
         .map(|g| to_half(g.from_points).filter(|h| *h >= 0))
         .collect();
-    let grade_to_points = froms
+    froms
         .iter()
         .map(|from| {
             let from = (*from)?;
@@ -350,12 +593,67 @@ pub fn preview(input: &ExamInput) -> Preview {
             let next = froms.iter().flatten().filter(|o| **o > from).min();
             Some(from_half(next.map_or(total, |n| n - 1)))
         })
+        .collect()
+}
+
+/// Rechnet den Entwurf durch, ohne ihn zu prüfen oder zu speichern.
+pub fn preview(input: &ExamInput) -> Preview {
+    let mut total: i64 = 0;
+    let group_max_points = input
+        .groups
+        .iter()
+        .map(|g| {
+            let sum: i64 = g.items.iter().filter_map(input_half).sum();
+            total += sum;
+            from_half(sum)
+        })
+        .collect();
+
+    let names: Vec<(&str, Vec<&str>)> = input
+        .groups
+        .iter()
+        .map(|g| {
+            (
+                g.name.trim(),
+                g.items.iter().map(|i| i.name.trim()).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let variants = input
+        .variants
+        .iter()
+        .map(|variant| {
+            let mut omitted = variant.omitted.clone();
+            omitted.sort();
+            omitted.dedup();
+            let cut: i64 = omitted
+                .iter()
+                .filter_map(|r| {
+                    input
+                        .groups
+                        .get(r.group as usize)?
+                        .items
+                        .get(r.item as usize)
+                })
+                .filter_map(input_half)
+                .sum();
+            VariantPreview {
+                label: if omitted.is_empty() {
+                    String::new()
+                } else {
+                    variant_label(&names, &omitted)
+                },
+                max_points: from_half(total - cut),
+                grade_to_points: preview_to_points(&variant.grades, total - cut),
+            }
+        })
         .collect();
 
     Preview {
         group_max_points,
         max_points: from_half(total),
-        grade_to_points,
+        grade_to_points: preview_to_points(&input.grades, total),
+        variants,
     }
 }
 
@@ -402,12 +700,12 @@ pub fn get(conn: &Connection, id: Uuid) -> Result<Exam> {
             .query_map([id.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<_, _>>()?;
         let mut istmt = conn.prepare(
-            "SELECT name, description, max_half FROM exam_items WHERE group_id = ?1 \
+            "SELECT name, description, max_half, optional FROM exam_items WHERE group_id = ?1 \
              ORDER BY position",
         )?;
         for (gid, gname) in group_rows {
-            let items: Vec<(String, String, i64)> = istmt
-                .query_map([gid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            let items: Vec<(String, String, i64, bool)> = istmt
+                .query_map([gid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
                 .collect::<std::result::Result<_, _>>()?;
             let sum: i64 = items.iter().map(|i| i.2).sum();
             total += sum;
@@ -415,10 +713,11 @@ pub fn get(conn: &Connection, id: Uuid) -> Result<Exam> {
                 name: gname,
                 items: items
                     .into_iter()
-                    .map(|(name, description, h)| Item {
+                    .map(|(name, description, h, optional)| Item {
                         name,
                         description,
                         max_points: from_half(h),
+                        optional,
                     })
                     .collect(),
                 max_points: from_half(sum),
@@ -433,16 +732,50 @@ pub fn get(conn: &Connection, id: Uuid) -> Result<Exam> {
         stmt.query_map([id.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<_, _>>()?
     };
-    let grades = grade_rows
-        .iter()
-        .enumerate()
-        .map(|(i, (name, from))| Grade {
-            name: name.clone(),
-            from_points: from_half(*from),
-            // Eine halbe Punktstufe unter dem „ab“ der nächsten Note.
-            to_points: from_half(grade_rows.get(i + 1).map_or(total, |next| next.1 - 1)),
-        })
-        .collect();
+    let grades = matrix(&grade_rows, total);
+
+    let variants = {
+        let mut vstmt = conn.prepare(
+            "SELECT position, omitted FROM exam_variants WHERE exam_id = ?1 ORDER BY position",
+        )?;
+        let rows: Vec<(i64, String)> = vstmt
+            .query_map([id.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+        let mut gstmt = conn.prepare(
+            "SELECT name, from_half FROM exam_variant_grades \
+             WHERE exam_id = ?1 AND position = ?2 ORDER BY from_half",
+        )?;
+        let names: Vec<(&str, Vec<&str>)> = groups
+            .iter()
+            .map(|g| {
+                (
+                    g.name.as_str(),
+                    g.items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let mut variants = Vec::new();
+        for (position, key) in rows {
+            let omitted = parse_omitted(&key);
+            let cut: i64 = omitted
+                .iter()
+                .filter_map(|r| groups.get(r.group as usize)?.items.get(r.item as usize))
+                .filter_map(|i| to_half(i.max_points))
+                .sum();
+            let rows: Vec<(String, i64)> = gstmt
+                .query_map(rusqlite::params![id.to_string(), position], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?
+                .collect::<std::result::Result<_, _>>()?;
+            variants.push(Variant {
+                label: variant_label(&names, &omitted),
+                omitted,
+                max_points: from_half(total - cut),
+                grades: matrix(&rows, total - cut),
+            });
+        }
+        variants
+    };
 
     Ok(Exam {
         id,
@@ -452,24 +785,90 @@ pub fn get(conn: &Connection, id: Uuid) -> Result<Exam> {
         grades,
         max_points: from_half(total),
         with_notes,
+        variants,
         archived,
         created_at: timestamp::from_text(&created_at)?,
     })
 }
 
+/// Die Matrix aus (Name, „ab“ in Halbpunkten), aufsteigend; „bis“ ist eine
+/// halbe Punktstufe unter dem „ab“ der nächsten Note, oben `total`.
+fn matrix(rows: &[(String, i64)], total: i64) -> Vec<Grade> {
+    rows.iter()
+        .enumerate()
+        .map(|(i, (name, from))| Grade {
+            name: name.clone(),
+            from_points: from_half(*from),
+            to_points: from_half(rows.get(i + 1).map_or(total, |next| next.1 - 1)),
+        })
+        .collect()
+}
+
+/// Die Vorlagen einer kopierten Prüfung, die nächste zuerst. Gelöschte oder im
+/// Kreis verweisende Vorlagen beenden die Kette.
+pub(crate) fn sources(conn: &Connection, id: Uuid) -> Result<Vec<Uuid>> {
+    let mut chain: Vec<Uuid> = Vec::new();
+    let mut current = id;
+    loop {
+        let next: Option<String> = conn
+            .query_row(
+                "SELECT source_id FROM exams WHERE id = ?1",
+                [current.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let Some(next) = next.and_then(|s| ids::parse(&s).ok()) else {
+            break;
+        };
+        if next == id || chain.contains(&next) {
+            break;
+        }
+        chain.push(next);
+        current = next;
+    }
+    Ok(chain)
+}
+
 // --- Schreiben -------------------------------------------------------------
 
 pub fn create(conn: &Connection, input: ExamInput) -> Result<Exam> {
+    insert(conn, input, None)
+}
+
+/// Legt eine Kopie der Prüfung an: Schema, Matrizen, Varianten, Klassen und
+/// Begründungs-Einstellung, nicht aber die Bewertung. Der Name bekommt
+/// „ (Kopie)“. Die Kopie merkt sich ihre Vorlage; deren Texte erscheinen in
+/// den Vorschlägen der Bewertung ([`crate::grading::suggest`]).
+pub fn duplicate(conn: &Connection, id: Uuid) -> Result<Exam> {
+    let source = get(conn, id)?;
+    let mut input = source.to_input();
+    let keep = NAME_MAX - COPY_SUFFIX.chars().count();
+    input.name = format!(
+        "{}{COPY_SUFFIX}",
+        source
+            .name
+            .chars()
+            .take(keep)
+            .collect::<String>()
+            .trim_end()
+    );
+    insert(conn, input, Some(id))
+}
+
+fn insert(conn: &Connection, input: ExamInput, source: Option<Uuid>) -> Result<Exam> {
     let clean = input.clean()?;
     check_classes(conn, &clean)?;
     let id = Uuid::now_v7();
     let tx = conn.unchecked_transaction()?;
     tx.execute(
-        "INSERT INTO exams (id, name, with_notes, created_at) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO exams (id, name, with_notes, source_id, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
         rusqlite::params![
             id.to_string(),
             clean.name,
             clean.with_notes,
+            source.map(|s| s.to_string()),
             timestamp::to_text(timestamp::now())
         ],
     )?;
@@ -490,7 +889,13 @@ pub fn update(conn: &Connection, id: Uuid, input: ExamInput) -> Result<Exam> {
         rusqlite::params![id.to_string(), clean.name, clean.with_notes],
     )?;
     // Gruppen löschen die Punkte mit (ON DELETE CASCADE).
-    for table in ["exam_classes", "exam_groups", "exam_grades"] {
+    // Varianten löschen ihre Matrizen mit.
+    for table in [
+        "exam_classes",
+        "exam_groups",
+        "exam_grades",
+        "exam_variants",
+    ] {
         tx.execute(
             &format!("DELETE FROM {table} WHERE exam_id = ?1"),
             [id.to_string()],
@@ -555,9 +960,17 @@ fn write_children(conn: &Connection, id: Uuid, clean: &Clean) -> Result<()> {
         let gid = conn.last_insert_rowid();
         for (ipos, item) in items.iter().enumerate() {
             conn.execute(
-                "INSERT INTO exam_items (group_id, position, name, description, max_half) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                rusqlite::params![gid, ipos as i64, item.name, item.description, item.half],
+                "INSERT INTO exam_items \
+                 (group_id, position, name, description, max_half, optional) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    gid,
+                    ipos as i64,
+                    item.name,
+                    item.description,
+                    item.half,
+                    item.optional
+                ],
             )?;
         }
     }
@@ -566,6 +979,19 @@ fn write_children(conn: &Connection, id: Uuid, clean: &Clean) -> Result<()> {
             "INSERT INTO exam_grades (exam_id, name, from_half) VALUES (?1, ?2, ?3)",
             rusqlite::params![id.to_string(), name, half],
         )?;
+    }
+    for (position, (omitted, grades)) in clean.variants.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO exam_variants (exam_id, position, omitted) VALUES (?1, ?2, ?3)",
+            rusqlite::params![id.to_string(), position as i64, omitted_key(omitted)],
+        )?;
+        for (name, half) in grades {
+            conn.execute(
+                "INSERT INTO exam_variant_grades (exam_id, position, name, from_half) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![id.to_string(), position as i64, name, half],
+            )?;
+        }
     }
     Ok(())
 }

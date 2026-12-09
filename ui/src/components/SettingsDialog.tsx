@@ -17,6 +17,8 @@ type Props = {
   onUseDatabase: () => void;
   onCreateDatabase: () => void;
   onResetDatabase: () => void;
+  /** Den Ordner der Datenbank im Dateimanager (Finder, Explorer, …) zeigen. */
+  onRevealDatabase: () => void;
   onClose: () => void;
 };
 
@@ -34,6 +36,7 @@ export function SettingsDialog({
   onUseDatabase,
   onCreateDatabase,
   onResetDatabase,
+  onRevealDatabase,
   onClose,
 }: Props) {
   const [draft, setDraft] = useState<Config>(config);
@@ -97,6 +100,9 @@ export function SettingsDialog({
           <legend>Speicherort der Datenbank</legend>
           <p className="muted">{info?.db_file}</p>
           <span className="row">
+            <button type="button" onClick={onRevealDatabase}>
+              Im Ordner zeigen
+            </button>
             <button type="button" onClick={onUseDatabase}>
               Vorhandene wählen …
             </button>

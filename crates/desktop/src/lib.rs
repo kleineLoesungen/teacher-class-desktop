@@ -81,6 +81,7 @@ pub fn configure<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> tau
             commands::exam_preview,
             commands::exam_archive,
             commands::exam_delete,
+            commands::exam_duplicate,
             commands::exam_export,
             commands::exam_export_pdf,
             commands::template_list,
@@ -89,12 +90,14 @@ pub fn configure<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> tau
             commands::exam_draft_keys,
             commands::exam_score,
             commands::exam_remark,
+            commands::exam_variant,
             commands::exam_suggest,
             commands::config_get,
             commands::config_set,
             commands::db_use,
             commands::db_create,
             commands::db_reset,
+            commands::db_reveal,
             commands::app_info,
         ])
 }
