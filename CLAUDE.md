@@ -161,7 +161,7 @@ Nur dort. npm-Versionen stehen **exakt** (ohne `^`) in `package.json`.
 | **TypeScript** | **7** | Der native Compiler. `tsc --noEmit` prüft nur, gebaut wird von Vite. |
 | **Vite** / **Vitest** | **8** / **5** | Test-Einstellungen stehen in `vite.config.ts` unter `test`. |
 | **Biome** | **2.6** | Formatierer und Linter in einem. Kein ESLint, kein Prettier. |
-| **rusqlite** | **0.40** mit `bundled` | SQLite ins Binary. **Nicht** auf die Systembibliothek umstellen. |
+| **rusqlite** | **0.43** mit `bundled` | SQLite ins Binary. **Nicht** auf die Systembibliothek umstellen. |
 | **Rust** | **1.98.1** | In `rust-toolchain.toml`. |
 
 Wer eine Version anheben will: erst `just dupes` und `npm outdated`, dann
