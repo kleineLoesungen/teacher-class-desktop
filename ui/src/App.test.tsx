@@ -384,6 +384,24 @@ function commands(name: string): Call[] {
 }
 
 describe("Oberfläche", () => {
+  it("klappt die Seitenleiste per Knopf und Tastenkürzel ein und aus und merkt es sich", async () => {
+    const user = userEvent.setup();
+    window.localStorage.clear();
+    const { unmount } = render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Seitenleiste einklappen" }));
+    expect(screen.queryByRole("button", { name: "Klassen" })).toBeNull();
+
+    // Beim nächsten Start bleibt sie eingeklappt.
+    unmount();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Seitenleiste ausklappen" }));
+    expect(screen.getByRole("button", { name: "Klassen" })).toBeTruthy();
+
+    await user.keyboard("{Meta>}b{/Meta}");
+    expect(screen.getByRole("button", { name: "Seitenleiste ausklappen" })).toBeTruthy();
+    window.localStorage.clear();
+  });
+
   it("lädt beim Start Einstellungen und Klassen", async () => {
     classes = [cls("a", { name: "7a", year: 2025 })];
     render(<App />);

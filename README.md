@@ -105,6 +105,13 @@ Beim Aktualisieren auf diese Fassung werden alle Begründungen und
 Abschluss-Sätze, die schon in Bewertungen stehen, einmal als Vorschläge **ohne
 Fach** übernommen. In der Kommandozeile: `subject`, `suggestion`,
 `exam subject`.
+
+### Bedienung
+
+Die Seitenleiste lässt sich mit dem Knopf „«“ oben rechts in ihr einklappen und
+mit „»“ wieder ausklappen, ebenso mit ⌘B (macOS) bzw. Strg+B; die App merkt
+sich den Zustand. ⌘S/Strg+S speichert, ⌘N/Strg+N legt neu an — je nach Reiter
+eine Klasse, eine Prüfung oder ein Fach.
 ### Excel-Export
 
 **„Als Excel exportieren“** in der Prüfung öffnet einen Speichern-Dialog.

@@ -232,7 +232,7 @@ export function SuggestionsView(props: Props) {
         </p>
 
         <h2>Neuer Vorschlag</h2>
-        <div className="field">
+        <div className="field suggestion-new">
           <textarea
             rows={2}
             aria-label="Neuer Vorschlag"

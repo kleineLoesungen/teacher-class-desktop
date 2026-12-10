@@ -212,8 +212,41 @@ input[type="color"] {
 }
 
 .brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   font-weight: 700;
-  padding: var(--space-3) var(--space-4) 0;
+  padding: var(--space-2) var(--space-2) 0 var(--space-4);
+}
+
+.brand-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Eingeklappt bleibt nur eine schmale Leiste mit dem Knopf zum Ausklappen. */
+.app.sidebar-closed {
+  grid-template-columns: 40px 1fr;
+}
+
+.sidebar-rail {
+  align-items: center;
+  padding-top: var(--space-2);
+}
+
+.sidebar-toggle {
+  padding: 2px var(--space-2);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--muted);
+}
+
+.sidebar-toggle:hover:not(:disabled) {
+  color: inherit;
 }
 
 .class-nav {
@@ -527,17 +560,26 @@ input[type="color"] {
 
 /* --- Ansichten und Prüfungen ----------------------------------------------- */
 
+/* Drei Reiter in 280px: gleich breit, wenig Innenabstand, etwas kleinere
+   Schrift (Segoe UI und die Linux-Schriften laufen breiter als die von macOS).
+   Passt es trotzdem nicht, endet der Text mit „…“ statt die Zeile zu sprengen. */
 .view-tabs {
   display: flex;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-3) 0;
+  gap: 2px;
+  padding: var(--space-2) var(--space-2) 0;
 }
 
 .view-tabs button {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 5px var(--space-1);
+  font-size: 13px;
   border-color: transparent;
   background: transparent;
   box-shadow: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .view-tabs button[aria-pressed="true"] {
@@ -1005,6 +1047,7 @@ input[type="color"] {
   gap: var(--space-3);
 }
 
+.suggestion-new textarea,
 .suggestion-row textarea {
   width: 100%;
 }

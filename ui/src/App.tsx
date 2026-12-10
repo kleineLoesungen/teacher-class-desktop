@@ -44,6 +44,7 @@ import { type SubjectFilter, SubjectList } from "./components/SubjectList";
 import { SuggestionsView, type SuggestionTarget } from "./components/SuggestionsView";
 import { draftFromExam, type ExamDraft, emptyExamDraft, sameDraft, toExamInput } from "./lib/exam";
 import { classLabel } from "./lib/format";
+import { loadSidebarOpen, saveSidebarOpen } from "./lib/sidebar";
 import { applyTheme } from "./lib/theme";
 
 type Selection = { kind: "none" } | { kind: "new" } | { kind: "class"; id: string };
@@ -106,6 +107,8 @@ export function App() {
   const [subjectSaved, setSubjectSaved] = useState("");
   // Zu welchem Feld im Bereich „Vorschläge“ ein Eingabefehler gehört.
   const [suggestionTarget, setSuggestionTarget] = useState<SuggestionTarget | null>(null);
+
+  const [sidebarOpen, setSidebarOpen] = useState(loadSidebarOpen);
 
   const [config, setConfig] = useState<Config | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -236,6 +239,8 @@ export function App() {
   useEffect(() => {
     void start();
   }, []);
+
+  useEffect(() => saveSidebarOpen(sidebarOpen), [sidebarOpen]);
 
   useEffect(() => {
     if (!config) return;
@@ -734,6 +739,11 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || dialog) return;
+      if (e.key === "b") {
+        e.preventDefault();
+        setSidebarOpen((open) => !open);
+        return;
+      }
       if (view === "suggestions") {
         if (e.key === "s") {
           e.preventDefault();
@@ -765,71 +775,96 @@ export function App() {
     examSelection.kind === "exam" ? (exams.find((e) => e.id === examSelection.id) ?? null) : null;
 
   return (
-    <div className="app">
-      <aside className="sidebar">
-        <div className="brand">{config?.app_name ?? " "}</div>
-        <div className="view-tabs">
+    <div className={sidebarOpen ? "app" : "app sidebar-closed"}>
+      {!sidebarOpen ? (
+        <aside className="sidebar sidebar-rail">
           <button
             type="button"
-            className="ghost"
-            aria-pressed={view === "classes"}
-            onClick={() => void switchView("classes")}
+            className="ghost sidebar-toggle"
+            aria-label="Seitenleiste ausklappen"
+            title="Seitenleiste ausklappen (⌘B / Strg+B)"
+            onClick={() => setSidebarOpen(true)}
           >
-            Klassen
+            »
           </button>
+        </aside>
+      ) : (
+        <aside className="sidebar">
+          <div className="brand">
+            <span className="brand-name">{config?.app_name ?? " "}</span>
+            <button
+              type="button"
+              className="ghost sidebar-toggle"
+              aria-label="Seitenleiste einklappen"
+              title="Seitenleiste einklappen (⌘B / Strg+B)"
+              onClick={() => setSidebarOpen(false)}
+            >
+              «
+            </button>
+          </div>
+          <div className="view-tabs">
+            <button
+              type="button"
+              className="ghost"
+              aria-pressed={view === "classes"}
+              onClick={() => void switchView("classes")}
+            >
+              Klassen
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              aria-pressed={view === "exams"}
+              onClick={() => void switchView("exams")}
+            >
+              Prüfungen
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              aria-pressed={view === "suggestions"}
+              onClick={() => void switchView("suggestions")}
+            >
+              Vorschläge
+            </button>
+          </div>
+          {view === "suggestions" ? (
+            <SubjectList
+              subjects={subjects}
+              total={suggestions.length}
+              general={suggestions.filter((s) => s.subject_id === null).length}
+              selected={subjectFilter}
+              onSelect={(next) => void selectSubjectFilter(next)}
+              onCreate={() => void createSubject()}
+            />
+          ) : view === "classes" ? (
+            <ClassList
+              classes={classes}
+              selectedId={selection.kind === "class" ? selection.id : null}
+              onSelect={(id) => void select(id)}
+              onCreate={() => void createNew()}
+            />
+          ) : (
+            <ExamList
+              exams={exams}
+              selectedId={examSelection.kind === "exam" ? examSelection.id : null}
+              onSelect={(id) => void selectExam(id)}
+              onCreate={() => void createNewExam()}
+            />
+          )}
           <button
             type="button"
-            className="ghost"
-            aria-pressed={view === "exams"}
-            onClick={() => void switchView("exams")}
+            className="ghost settings-button"
+            disabled={!config}
+            onClick={() => {
+              setFieldError(null);
+              setDialog("settings");
+            }}
           >
-            Prüfungen
+            Einstellungen
           </button>
-          <button
-            type="button"
-            className="ghost"
-            aria-pressed={view === "suggestions"}
-            onClick={() => void switchView("suggestions")}
-          >
-            Vorschläge
-          </button>
-        </div>
-        {view === "suggestions" ? (
-          <SubjectList
-            subjects={subjects}
-            total={suggestions.length}
-            general={suggestions.filter((s) => s.subject_id === null).length}
-            selected={subjectFilter}
-            onSelect={(next) => void selectSubjectFilter(next)}
-            onCreate={() => void createSubject()}
-          />
-        ) : view === "classes" ? (
-          <ClassList
-            classes={classes}
-            selectedId={selection.kind === "class" ? selection.id : null}
-            onSelect={(id) => void select(id)}
-            onCreate={() => void createNew()}
-          />
-        ) : (
-          <ExamList
-            exams={exams}
-            selectedId={examSelection.kind === "exam" ? examSelection.id : null}
-            onSelect={(id) => void selectExam(id)}
-            onCreate={() => void createNewExam()}
-          />
-        )}
-        <button
-          type="button"
-          className="ghost settings-button"
-          disabled={!config}
-          onClick={() => {
-            setFieldError(null);
-            setDialog("settings");
-          }}
-        >
-          Einstellungen
-        </button>
-      </aside>
+        </aside>
+      )}
 
       <main className="main">
         {banner && (
