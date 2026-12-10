@@ -38,6 +38,8 @@ mod markdown;
 pub mod paths;
 pub mod student;
 mod style;
+pub mod subject;
+pub mod suggestion;
 pub mod template;
 pub mod timestamp;
 

@@ -35,7 +35,11 @@ import type {
   Student,
   StudentInput,
   StudentResult,
+  Subject,
+  SubjectInput,
   SuggestInput,
+  Suggestion,
+  SuggestionInput,
   TemplateList,
   VariantChoice,
 } from "./bindings";
@@ -109,6 +113,22 @@ export const api = {
     remove: (id: string) => call<null>("student_delete", { id }),
   },
 
+  subjects: {
+    list: () => call<Subject[]>("subject_list"),
+    create: (input: SubjectInput) => call<Subject>("subject_create", { input }),
+    update: (id: string, input: SubjectInput) => call<Subject>("subject_update", { id, input }),
+    /** Prüfungen und Vorschläge des Fachs bleiben, ohne Fach. */
+    remove: (id: string) => call<null>("subject_delete", { id }),
+  },
+
+  suggestions: {
+    list: () => call<Suggestion[]>("suggestion_list"),
+    create: (input: SuggestionInput) => call<Suggestion>("suggestion_create", { input }),
+    update: (id: string, input: SuggestionInput) =>
+      call<Suggestion>("suggestion_update", { id, input }),
+    remove: (id: string) => call<null>("suggestion_delete", { id }),
+  },
+
   exams: {
     list: () => call<Exam[]>("exam_list"),
     create: (input: ExamInput) => call<Exam>("exam_create", { input }),
@@ -144,7 +164,7 @@ export const api = {
     /** Welche Notenschlüssel-Variante für einen Schüler gilt (leer: alle Punkte zählen). */
     variant: (id: string, input: VariantChoice) =>
       call<StudentResult>("exam_variant", { id, input }),
-    /** Texte anderer Schüler derselben Prüfung, die zur Eingabe passen. */
+    /** Vorschläge des Prüfungsfachs und ohne Fach, die zur Eingabe passen. */
     suggest: (id: string, input: SuggestInput) => call<string[]>("exam_suggest", { id, input }),
   },
 

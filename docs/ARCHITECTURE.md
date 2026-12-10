@@ -112,8 +112,13 @@ ExamInput  ──exam::create/update──▶  Tabellen exams, exam_classes,
   Der Abschluss-Satz (`exam_remarks`, eine Zeile je Prüfung und Schüler) hängt
   an der Kennung des Schülers; `grading::set_remark` schreibt ihn,
   `grading::suggest` sucht Vorschläge — beides in `core`, die Oberfläche zeigt
-  nur die Liste. Vorschläge kommen nur aus derselben Prüfung; ein eigenes Fach
-  als Textvorrat gibt es (noch) nicht.
+  nur die Liste. Die Vorschläge stehen in einer eigenen Tabelle
+  (`suggestion.rs`, `suggestions`), optional je Fach (`subject.rs`,
+  `subjects`; die Prüfung trägt `subject_id`). `grading::set` und
+  `set_remark` legen einen **geänderten** Text dort an (`suggestion::remember`)
+  — nur geänderte, damit ein gelöschter Vorschlag nicht zurückkehrt, wenn nur
+  Punkte nachgetragen werden. Migration 0008 hat die vorhandenen Texte einmal
+  ohne Fach übernommen.
   Dasselbe gilt für den Notenschlüssel (`grading::grade_key`: Anzahl je Note,
   Schnitt auf zwei Stellen); im Export rechnen ihn Formeln (`COUNTIF`, `AVERAGE`).
 * **Excel ist die Matrix, das PDF ist der Ausdruck.** Das Klassenblatt in Excel

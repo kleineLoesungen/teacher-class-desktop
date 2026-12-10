@@ -65,6 +65,7 @@ describe("Prüfungsentwurf", () => {
           grades: [{ name: "1", from_points: 0, to_points: 0 }],
         },
       ],
+      subject_id: "f1",
       archived: false,
       created_at: "2026-09-15T06:39:51Z",
     };
@@ -83,7 +84,9 @@ describe("Prüfungsentwurf", () => {
       grades: [{ name: "1", from_points: 0 }],
       with_notes: true,
       variants: [{ omitted: [{ group: 0, item: 0 }], grades: [{ name: "1", from_points: 0 }] }],
+      subject_id: "f1",
     });
+    expect(toExamInput({ ...draft, subject_id: "" }).subject_id).toBeNull();
     expect(sameDraft(draft, draftFromExam(exam))).toBe(true);
     expect(sameDraft(draft, { ...draft, name: "anders" })).toBe(false);
   });

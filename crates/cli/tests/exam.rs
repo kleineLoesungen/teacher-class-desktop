@@ -309,9 +309,84 @@ fn abschluss_satz_und_vorschlaege() {
         .stdout;
     assert!(text.contains("Keine Vorschläge"), "{text}");
 
+    // Der Satz steht jetzt in der zentralen Liste; dort bleibt er, auch wenn
+    // er beim Schüler wieder gelöscht wird.
     ctx.run(&["exam", "remark", &exam, &max]).ok();
     let text = ctx.run(&["exam", "suggest", &exam, "--remark"]).ok().stdout;
+    assert!(text.contains("Tolle Leistung! Weiter so"), "{text}");
+}
+
+#[test]
+fn faecher_und_vorschlaege_lassen_sich_zentral_pflegen() {
+    let ctx = Ctx::new();
+    let class = ctx.seed_class();
+    ctx.run(&["subject", "add", "Mathe"]).ok();
+    ctx.run(&["subject", "add", "Deutsch"]).ok();
+    ctx.run(&["suggestion", "add", "Rechenweg fehlt", "--subject", "mathe"])
+        .ok();
+    ctx.run(&["suggestion", "add", "Komma fehlt", "--subject", "Deutsch"])
+        .ok();
+    let allgemein = Ctx::id_of(&ctx.run(&["suggestion", "add", "Sauber gearbeitet"]).ok());
+
+    let (exam, max) = seed_graded(&ctx, &class);
+    let text = ctx.run(&["exam", "subject", &exam, "Mathe"]).ok().stdout;
+    assert!(text.contains("Fach: Mathe"), "{text}");
+    let show = ctx.run(&["exam", "show", &exam]).ok().stdout;
+    assert!(show.contains("Fach: Mathe"), "{show}");
+
+    // Beim Bewerten: die des Fachs und die ohne Fach, nicht die aus Deutsch.
+    let json = ctx.run(&["exam", "suggest", &exam, "--json"]).ok().stdout;
+    let list: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        list,
+        serde_json::json!(["Rechenweg fehlt", "Sauber gearbeitet"])
+    );
+
+    // Ein neuer Text aus der Bewertung landet mit dem Fach in der Liste.
+    ctx.run(&[
+        "exam",
+        "score",
+        &exam,
+        &max,
+        "1",
+        "1",
+        "--points",
+        "3",
+        "--note",
+        "Skizze fehlt",
+    ])
+    .ok();
+    let text = ctx
+        .run(&["suggestion", "list", "--subject", "Mathe"])
+        .ok()
+        .stdout;
+    assert!(text.contains("Skizze fehlt"), "{text}");
+    assert!(text.contains("Rechenweg fehlt"), "{text}");
+    assert!(!text.contains("Komma"), "{text}");
+
+    ctx.run(&["suggestion", "edit", &allgemein, "--subject", "Deutsch"])
+        .ok();
+    let text = ctx.run(&["suggestion", "list", "--general"]).ok().stdout;
     assert!(text.contains("Keine Vorschläge"), "{text}");
+    ctx.run(&["suggestion", "rm", &allgemein]).ok();
+
+    let text = ctx.run(&["subject", "list"]).ok().stdout;
+    assert!(text.contains("Mathe"), "{text}");
+    ctx.run(&["subject", "rm", "Mathe", "--yes"]).ok();
+    let show = ctx.run(&["exam", "show", &exam]).ok().stdout;
+    assert!(!show.contains("Fach:"), "{show}");
+    let text = ctx.run(&["suggestion", "list", "--general"]).ok().stdout;
+    assert!(text.contains("Rechenweg fehlt"), "{text}");
+}
+
+#[test]
+fn ein_doppeltes_fach_ist_ein_eingabefehler() {
+    let ctx = Ctx::new();
+    ctx.run(&["subject", "add", "Mathe"]).ok();
+    let out = ctx.run(&["subject", "add", "mathe"]);
+    assert_eq!(out.code, 4, "{}", out.stderr);
+    let out = ctx.run(&["exam", "subject", "abcdef12", "Physik"]);
+    assert_ne!(out.code, 0);
 }
 
 #[test]

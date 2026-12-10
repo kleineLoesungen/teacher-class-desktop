@@ -6,7 +6,7 @@
 // als Vorschau (`preview`) zum Entwurf und ziehen beim Tippen nach, ohne dass
 // gespeichert werden muss. Fehlt ein Wert (noch nicht gerechnet), steht ein Strich.
 
-import type { Class, ClassGradeKey, Preview } from "../bindings";
+import type { Class, ClassGradeKey, Preview, Subject } from "../bindings";
 import {
   type ExamDraft,
   emptyItemDraft,
@@ -30,6 +30,8 @@ type Props = {
   /** Von Rust gezählte Notenverteilung je Klasse mit dem Entwurf der Matrix. */
   classKeys: ClassGradeKey[];
   classes: Class[];
+  /** Zur Wahl stehende Fächer; angelegt werden sie unter „Vorschläge“. */
+  subjects: Subject[];
   isNew: boolean;
   dirty: boolean;
   saving: boolean;
@@ -157,6 +159,26 @@ export function ExamEditor(props: Props) {
           </fieldset>
         )}
         <Messages id="classes-error" messages={fieldMessages("classes")} />
+
+        <h2>Fach</h2>
+        <select
+          className="subject-select"
+          aria-label="Fach"
+          value={draft.subject_id}
+          onChange={(e) => onChange({ ...draft, subject_id: e.target.value })}
+        >
+          <option value="">Ohne Fach</option>
+          {props.subjects.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+        <p className="muted hint">
+          Beim Bewerten erscheinen die Vorschläge dieses Fachs und die ohne Fach. Neue Texte aus der
+          Bewertung kommen mit diesem Fach in die Vorschläge. Fächer legst du unter „Vorschläge“ an.
+        </p>
+        <Messages id="subject-error" messages={fieldMessages("subject_id")} />
 
         <h2>Prüfungsschema</h2>
         <p className="muted hint">

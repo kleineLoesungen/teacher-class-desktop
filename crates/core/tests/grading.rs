@@ -33,6 +33,7 @@ fn grade(name: &str, from: f64) -> GradeInput {
 /// Zwei Gruppen mit zusammen 20 Punkten und drei Noten.
 fn beispiel(class_ids: Vec<Uuid>, with_notes: bool) -> ExamInput {
     ExamInput {
+        subject_id: None,
         name: "Klassenarbeit".into(),
         class_ids,
         groups: vec![
@@ -384,11 +385,10 @@ fn satz(student_id: Uuid, text: &str) -> grading::RemarkInput {
     }
 }
 
-fn frage(kind: grading::SuggestKind, query: &str, ausser: Option<Uuid>) -> grading::SuggestInput {
+fn frage(kind: grading::SuggestKind, query: &str) -> grading::SuggestInput {
     grading::SuggestInput {
         kind,
         query: query.into(),
-        exclude_student_id: ausser,
     }
 }
 
@@ -447,21 +447,17 @@ fn vorschlaege_enthalten_alle_worte_und_zaehlen_gleiche_texte_einmal() {
     .unwrap();
 
     // Häufigster Text zuerst, gleiche Texte einmal.
-    let alle = grading::suggest(&a.conn, a.exam, frage(Note, "", None)).unwrap();
+    let alle = grading::suggest(&a.conn, a.exam, frage(Note, "")).unwrap();
     assert_eq!(alle, vec!["Rechenweg fehlt", "Einheit fehlt"]);
 
     // Einzelne Worte, ohne Beachtung der Schreibung, in beliebiger Reihenfolge.
-    let treffer = grading::suggest(&a.conn, a.exam, frage(Note, "FEHLT rechen", None)).unwrap();
+    let treffer = grading::suggest(&a.conn, a.exam, frage(Note, "FEHLT rechen")).unwrap();
     assert_eq!(treffer, vec!["Rechenweg fehlt"]);
-    let keine = grading::suggest(&a.conn, a.exam, frage(Note, "Skizze", None)).unwrap();
+    let keine = grading::suggest(&a.conn, a.exam, frage(Note, "Skizze")).unwrap();
     assert!(keine.is_empty());
 
-    // Der eigene Text des Schülers zählt nicht.
-    let ohne_eva = grading::suggest(&a.conn, a.exam, frage(Note, "fehlt", Some(a.eva))).unwrap();
-    assert_eq!(ohne_eva, vec!["Rechenweg fehlt"]);
-
     // Was schon genau so dasteht, wird nicht noch einmal vorgeschlagen.
-    let gleich = grading::suggest(&a.conn, a.exam, frage(Note, "einheit fehlt", None)).unwrap();
+    let gleich = grading::suggest(&a.conn, a.exam, frage(Note, "einheit fehlt")).unwrap();
     assert!(gleich.is_empty());
 }
 
@@ -476,21 +472,6 @@ fn vorschlaege_fuer_den_abschluss_satz_kommen_nur_aus_abschluss_saetzen() {
     )
     .unwrap();
     grading::set_remark(&a.conn, a.exam, satz(a.max, "Tolle Leistung! Weiter so")).unwrap();
-    let v = grading::suggest(&a.conn, a.exam, frage(Remark, "weiter", Some(a.eva))).unwrap();
+    let v = grading::suggest(&a.conn, a.exam, frage(Remark, "weiter")).unwrap();
     assert_eq!(v, vec!["Tolle Leistung! Weiter so"]);
-}
-
-#[test]
-fn vorschlaege_stammen_nur_aus_derselben_pruefung() {
-    use grading::SuggestKind::Note;
-    let a = aufbau(true);
-    let zweite = exam::create(&a.conn, beispiel(vec![a.class], true)).unwrap();
-    grading::set(
-        &a.conn,
-        zweite.id,
-        eintrag(a.max, 0, 0, Some(1.0), "Nur hier"),
-    )
-    .unwrap();
-    let v = grading::suggest(&a.conn, a.exam, frage(Note, "hier", None)).unwrap();
-    assert!(v.is_empty());
 }

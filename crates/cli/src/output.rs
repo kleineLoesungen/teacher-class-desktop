@@ -14,6 +14,8 @@ use teacher_class_core::class::Class;
 use teacher_class_core::exam::Exam;
 use teacher_class_core::grading::{GradeKey, StudentResult};
 use teacher_class_core::student::Student;
+use teacher_class_core::subject::Subject;
+use teacher_class_core::suggestion::{SuggestKind, Suggestion};
 use teacher_class_core::{Config, Paths, ids};
 use uuid::Uuid;
 
@@ -103,13 +105,16 @@ impl Out {
     }
 
     /// Schema und Matrix einer Prüfung.
-    pub fn exam_detail(&self, exam: &Exam, labels: &[String]) {
+    pub fn exam_detail(&self, exam: &Exam, labels: &[String], subject: Option<&str>) {
         if self.json {
             self.print(exam);
             return;
         }
         println!("{}  ({})", exam.name, Self::short_id(exam.id));
         println!("Klassen: {}", labels.join(", "));
+        if let Some(name) = subject {
+            println!("Fach: {name}");
+        }
         println!(
             "Begründungen: {}",
             if exam.with_notes { "ja" } else { "nein" }
@@ -215,6 +220,70 @@ impl Out {
         }
         for text in list {
             println!("{text}");
+        }
+    }
+
+    /// Die Fächer mit der Zahl ihrer Vorschläge und Prüfungen.
+    pub fn subjects(&self, list: &[Subject]) {
+        if self.json {
+            self.print(list);
+            return;
+        }
+        if list.is_empty() {
+            println!("Keine Fächer. Anlegen mit:  teacher-class subject add Mathe");
+            return;
+        }
+        let width = list
+            .iter()
+            .map(|s| s.name.chars().count())
+            .max()
+            .unwrap_or(4)
+            .clamp(4, 40);
+        println!("{:<8}  {:<width$}  VORSCHLÄGE  PRÜFUNGEN", "ID", "FACH");
+        for s in list {
+            println!(
+                "{:<8}  {:<width$}  {:>10}  {:>9}",
+                Self::short_id(s.id),
+                s.name,
+                s.suggestion_count,
+                s.exam_count
+            );
+        }
+    }
+
+    /// Die zentrale Vorschlagsliste; `subjects` liefert die Namen der Fächer.
+    pub fn suggestion_list(&self, list: &[Suggestion], subjects: &[Subject]) {
+        if self.json {
+            self.print(list);
+            return;
+        }
+        if list.is_empty() {
+            println!(
+                "Keine Vorschläge. Anlegen mit:  teacher-class suggestion add \"Rechenweg fehlt\""
+            );
+            return;
+        }
+        println!(
+            "{:<8}  {:<11}  {:<12}  {:>5}  TEXT",
+            "ID", "ART", "FACH", "VERW."
+        );
+        for s in list {
+            let kind = match s.kind {
+                SuggestKind::Note => "Begründung",
+                SuggestKind::Remark => "Abschluss",
+            };
+            let subject = s
+                .subject_id
+                .and_then(|id| subjects.iter().find(|x| x.id == id))
+                .map_or("–", |x| x.name.as_str());
+            println!(
+                "{:<8}  {:<11}  {:<12}  {:>5}  {}",
+                Self::short_id(s.id),
+                kind,
+                subject,
+                s.uses,
+                s.text.replace('\n', " ")
+            );
         }
     }
 

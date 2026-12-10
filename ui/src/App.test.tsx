@@ -25,6 +25,10 @@ import type {
   ScoreInput,
   Student,
   StudentResult,
+  Subject,
+  SubjectInput,
+  Suggestion,
+  SuggestionInput,
   VariantChoice,
 } from "./bindings";
 
@@ -54,6 +58,9 @@ let exams: Exam[];
 let results: StudentResult[];
 /** Was die Attrappe auf `exam_suggest` antwortet (die Auswahl trifft Rust). */
 let suggestions: string[];
+/** Fächer und zentrale Vorschlagsliste der Attrappe. */
+let subjectRows: Subject[];
+let suggestionRows: Suggestion[];
 /** Was der Speichern-Dialog liefert; `null` = abgebrochen. */
 let savePath: string | null;
 /** Was der Öffnen-Dialog liefert; `null` = abgebrochen. */
@@ -121,6 +128,55 @@ function backend(cmd: string, args: Record<string, unknown> = {}): unknown {
     case "class_delete":
       classes = classes.filter((c) => c.id !== args.id);
       return null;
+    case "subject_list":
+      return subjectRows;
+    case "subject_create": {
+      const created: Subject = {
+        id: `f-${subjectRows.length + 1}`,
+        name: (args.input as SubjectInput).name.trim(),
+        suggestion_count: 0,
+        exam_count: 0,
+        created_at: "2026-09-15T06:39:51Z",
+      };
+      subjectRows = [...subjectRows, created];
+      return created;
+    }
+    case "subject_update": {
+      subjectRows = subjectRows.map((x) =>
+        x.id === args.id ? { ...x, name: (args.input as SubjectInput).name.trim() } : x,
+      );
+      return subjectRows.find((x) => x.id === args.id);
+    }
+    case "subject_delete":
+      subjectRows = subjectRows.filter((x) => x.id !== args.id);
+      suggestionRows = suggestionRows.map((x) =>
+        x.subject_id === args.id ? { ...x, subject_id: null } : x,
+      );
+      return null;
+    case "suggestion_list":
+      return suggestionRows;
+    case "suggestion_create": {
+      const input = args.input as SuggestionInput;
+      const created: Suggestion = {
+        id: `v-${suggestionRows.length + 1}`,
+        ...input,
+        text: input.text.trim(),
+        uses: 0,
+        created_at: "2026-09-15T06:39:51Z",
+      };
+      suggestionRows = [...suggestionRows, created];
+      return created;
+    }
+    case "suggestion_update": {
+      const input = args.input as SuggestionInput;
+      suggestionRows = suggestionRows.map((x) =>
+        x.id === args.id ? { ...x, ...input, text: input.text.trim() } : x,
+      );
+      return suggestionRows.find((x) => x.id === args.id);
+    }
+    case "suggestion_delete":
+      suggestionRows = suggestionRows.filter((x) => x.id !== args.id);
+      return null;
     case "student_list":
       return students.filter((s) => s.class_id === args.id);
     case "student_add": {
@@ -156,6 +212,7 @@ function backend(cmd: string, args: Record<string, unknown> = {}): unknown {
         grades: [{ name: "6", from_points: 0, to_points: 9.5 }],
         max_points: 20,
         with_notes: input.with_notes ?? false,
+        subject_id: input.subject_id ?? null,
         // Bezeichnung und Summen hätte Rust berechnet; hier feste Werte.
         variants: (input.variants ?? []).map((v) => ({
           omitted: v.omitted,
@@ -301,6 +358,8 @@ beforeEach(() => {
   exams = [];
   results = [];
   suggestions = [];
+  subjectRows = [];
+  suggestionRows = [];
   savePath = "/tmp/Klassenarbeit.xlsx";
   openPath = "/stick/klassen.sqlite3";
   dbMissing = false;
@@ -607,6 +666,7 @@ describe("Oberfläche", () => {
         max_points: 2.5,
         with_notes: false,
         variants: [],
+        subject_id: null,
         archived: false,
         created_at: "2026-09-15T06:39:51Z",
       };
@@ -1054,7 +1114,7 @@ describe("Oberfläche", () => {
       );
       expect(commands("exam_suggest").at(-1)?.args).toEqual({
         id: "e1",
-        input: { kind: "note", query: "fehlt", exclude_student_id: "s1" },
+        input: { kind: "note", query: "fehlt" },
       });
 
       await user.click(await screen.findByRole("button", { name: "Einheit fehlt" }));
@@ -1214,6 +1274,192 @@ describe("Oberfläche", () => {
         }),
       );
       expect(await screen.findByText("Gesamt: 0 / 18")).toBeTruthy();
+    });
+  });
+
+  describe("Vorschläge", () => {
+    async function openSuggestions(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(await screen.findByRole("button", { name: "Vorschläge" }));
+    }
+
+    function mathe(): Subject {
+      return {
+        id: "f-1",
+        name: "Mathe",
+        suggestion_count: 1,
+        exam_count: 0,
+        created_at: "2026-09-15T06:39:51Z",
+      };
+    }
+
+    function row(id: string, text: string, subject: string | null): Suggestion {
+      return {
+        id,
+        kind: "note",
+        text,
+        subject_id: subject,
+        uses: 2,
+        created_at: "2026-09-15T06:39:51Z",
+      };
+    }
+
+    it("legt ein Fach an und zeigt es links", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+      await openSuggestions(user);
+
+      await user.click(screen.getByRole("button", { name: "Neues Fach" }));
+      await user.type(screen.getByRole("textbox", { name: "Name des Fachs" }), "Mathe");
+      await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+      expect(commands("subject_create")[0]?.args).toEqual({ input: { name: "Mathe" } });
+      const nav = screen.getByRole("navigation", { name: "Fächer" });
+      expect(await within(nav).findByRole("button", { name: /Mathe/ })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Fach löschen" })).toBeTruthy();
+    });
+
+    it("legt einen Vorschlag mit dem links gewählten Fach an", async () => {
+      const user = userEvent.setup();
+      subjectRows = [mathe()];
+      render(<App />);
+      await openSuggestions(user);
+      await user.click(screen.getByRole("button", { name: /^Mathe/ }));
+
+      await user.type(screen.getByRole("textbox", { name: "Neuer Vorschlag" }), "Rechenweg fehlt");
+      await user.click(screen.getByRole("button", { name: "Hinzufügen" }));
+
+      expect(commands("suggestion_create")[0]?.args).toEqual({
+        input: { kind: "note", text: "Rechenweg fehlt", subject_id: "f-1" },
+      });
+      expect(
+        await screen.findByRole("textbox", { name: "Vorschlag: Rechenweg fehlt" }),
+      ).toBeTruthy();
+      expect(
+        (screen.getByRole("textbox", { name: "Neuer Vorschlag" }) as HTMLTextAreaElement).value,
+      ).toBe("");
+    });
+
+    it("zeigt einen abgelehnten Vorschlag am Feld und behält den Text", async () => {
+      const user = userEvent.setup();
+      render(<App />);
+      await openSuggestions(user);
+      await user.type(screen.getByRole("textbox", { name: "Neuer Vorschlag" }), "Gut");
+      nextError = {
+        code: "validation_failed",
+        message: "text: Diesen Vorschlag gibt es schon",
+        fields: [{ field: "text", message: "Diesen Vorschlag gibt es schon" }],
+      };
+      await user.click(screen.getByRole("button", { name: "Hinzufügen" }));
+
+      expect(await screen.findByText("Diesen Vorschlag gibt es schon")).toBeTruthy();
+      expect(
+        (screen.getByRole("textbox", { name: "Neuer Vorschlag" }) as HTMLTextAreaElement).value,
+      ).toBe("Gut");
+    });
+
+    it("ändert Text und Fach eines Vorschlags und löscht ihn", async () => {
+      const user = userEvent.setup();
+      subjectRows = [mathe()];
+      suggestionRows = [row("v1", "Einheit fehlt", null)];
+      render(<App />);
+      await openSuggestions(user);
+      expect(screen.getByText("2× verwendet")).toBeTruthy();
+
+      const field = screen.getByRole("textbox", { name: "Vorschlag: Einheit fehlt" });
+      await user.clear(field);
+      await user.type(field, "Die Einheit fehlt.");
+      await user.tab();
+      expect(commands("suggestion_update")[0]?.args).toEqual({
+        id: "v1",
+        input: { kind: "note", text: "Die Einheit fehlt.", subject_id: null },
+      });
+
+      await user.selectOptions(
+        await screen.findByRole("combobox", { name: "Fach von „Die Einheit fehlt.“" }),
+        "Mathe",
+      );
+      expect(commands("suggestion_update")[1]?.args).toEqual({
+        id: "v1",
+        input: { kind: "note", text: "Die Einheit fehlt.", subject_id: "f-1" },
+      });
+
+      await user.click(
+        screen.getByRole("button", { name: "Vorschlag „Die Einheit fehlt.“ löschen" }),
+      );
+      expect(commands("suggestion_delete")[0]?.args).toEqual({ id: "v1" });
+      expect(await screen.findAllByText("Keine.")).toHaveLength(2);
+    });
+
+    it("filtert links nach Fach und oben nach Wörtern", async () => {
+      const user = userEvent.setup();
+      subjectRows = [mathe()];
+      suggestionRows = [
+        row("v1", "Rechenweg fehlt", "f-1"),
+        row("v2", "Sauber gearbeitet", null),
+        row("v3", "Einheit fehlt", null),
+      ];
+      render(<App />);
+      await openSuggestions(user);
+      expect(screen.getAllByRole("textbox", { name: /^Vorschlag:/ })).toHaveLength(3);
+
+      await user.click(screen.getByRole("button", { name: /^Ohne Fach/ }));
+      expect(screen.getAllByRole("textbox", { name: /^Vorschlag:/ })).toHaveLength(2);
+
+      await user.type(screen.getByRole("searchbox", { name: "Vorschläge durchsuchen" }), "fehlt");
+      expect(
+        screen
+          .getAllByRole("textbox", { name: /^Vorschlag:/ })
+          .map((e) => e.getAttribute("aria-label")),
+      ).toEqual(["Vorschlag: Einheit fehlt"]);
+    });
+
+    it("löscht ein Fach erst nach Rückfrage", async () => {
+      const user = userEvent.setup();
+      subjectRows = [mathe()];
+      render(<App />);
+      await openSuggestions(user);
+      await user.click(screen.getByRole("button", { name: /^Mathe/ }));
+      await user.click(screen.getByRole("button", { name: "Fach löschen" }));
+      expect(screen.getByText(/bleiben erhalten, dann ohne Fach/)).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Endgültig löschen" }));
+
+      expect(commands("subject_delete")[0]?.args).toEqual({ id: "f-1" });
+      expect(await screen.findByText("Noch keine Fächer.")).toBeTruthy();
+    });
+
+    it("ordnet einer Prüfung ein Fach zu", async () => {
+      const user = userEvent.setup();
+      subjectRows = [mathe()];
+      classes = [cls("a", { name: "7a", year: 2025 })];
+      exams = [
+        {
+          id: "e1",
+          name: "Klassenarbeit",
+          class_ids: ["a"],
+          groups: [
+            {
+              name: "Aufgabe 1",
+              items: [{ name: "a", description: "", max_points: 2, optional: false }],
+              max_points: 2,
+            },
+          ],
+          grades: [{ name: "6", from_points: 0, to_points: 2 }],
+          max_points: 2,
+          with_notes: false,
+          variants: [],
+          subject_id: null,
+          archived: false,
+          created_at: "2026-09-15T06:39:51Z",
+        },
+      ];
+      render(<App />);
+      await user.click(await screen.findByRole("button", { name: "Prüfungen" }));
+      await user.click(await screen.findByRole("button", { name: /Klassenarbeit/ }));
+      await user.selectOptions(screen.getByRole("combobox", { name: "Fach" }), "Mathe");
+      await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+      const input = commands("exam_update")[0]?.args.input as ExamInput;
+      expect(input.subject_id).toBe("f-1");
     });
   });
 });

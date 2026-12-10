@@ -68,14 +68,13 @@ function draftOf(result: StudentResult, gi: number, ii: number): CellDraft {
 }
 
 /**
- * Ein Textfeld mit Vorschlägen aus den Texten anderer Schüler. Die Vorschläge
+ * Ein Textfeld mit Vorschlägen aus der zentralen Vorschlagsliste. Die Vorschläge
  * wählt Rust aus (`onSuggest`); hier wird nur angezeigt und eingefügt. Gespeichert
  * wird, sobald der Fokus das Feld samt Vorschlägen verlässt oder ein Vorschlag
  * gewählt wird.
  */
 function SuggestField({
   kind,
-  studentId,
   label,
   placeholder,
   className,
@@ -85,7 +84,6 @@ function SuggestField({
   onSuggest,
 }: {
   kind: SuggestKind;
-  studentId: string;
   label: string;
   placeholder: string;
   className?: string;
@@ -100,7 +98,7 @@ function SuggestField({
 
   function ask(query: string) {
     const n = ++latest.current;
-    void onSuggest({ kind, query, exclude_student_id: studentId }).then((texts) => {
+    void onSuggest({ kind, query }).then((texts) => {
       if (n === latest.current) setList(texts);
     });
   }
@@ -314,7 +312,6 @@ function StudentTile({
                   {exam.with_notes && (
                     <SuggestField
                       kind="note"
-                      studentId={result.student.id}
                       className="note-input"
                       label={`Gruppe ${g} Punkt ${n} Begründung`}
                       placeholder="Begründung / Hinweis"
@@ -333,7 +330,6 @@ function StudentTile({
       <div className="criterion">
         <SuggestField
           kind="remark"
-          studentId={result.student.id}
           className="note-input"
           label="Abschluss-Satz"
           placeholder="Abschluss-Satz, z. B. „Tolle Leistung! Weiter so“"

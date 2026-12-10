@@ -68,6 +68,14 @@ pub enum Command {
     #[command(subcommand)]
     Exam(ExamCommand),
 
+    /// Fächer verwalten (für Prüfungen und Textvorschläge).
+    #[command(subcommand)]
+    Subject(SubjectCommand),
+
+    /// Textvorschläge für die Bewertung verwalten.
+    #[command(subcommand)]
+    Suggestion(SuggestionCommand),
+
     /// Einstellungen anzeigen und ändern.
     #[command(subcommand)]
     Config(ConfigCommand),
@@ -236,6 +244,21 @@ pub enum ExamCommand {
             value_parser = crate::commands::exam::parse_variant
         )]
         variant: Vec<teacher_class_core::exam::VariantInput>,
+
+        /// Fach: Name oder Kennung. Beim Bewerten erscheinen dessen Vorschläge.
+        #[arg(long, value_name = "FACH")]
+        subject: Option<String>,
+    },
+
+    /// Das Fach einer Prüfung setzen; ohne Fach wird es entfernt.
+    ///
+    /// Beispiel:  exam subject 3f9a2b1c Mathe
+    Subject {
+        /// Kennung der Prüfung oder ein eindeutiges Ende davon.
+        id: String,
+
+        /// Name oder Kennung des Fachs. Ohne Angabe: kein Fach.
+        subject: Option<String>,
     },
 
     /// Eine Prüfung kopieren: Schema, Matrizen, Varianten und Klassen, ohne
@@ -310,9 +333,11 @@ pub enum ExamCommand {
         text: String,
     },
 
-    /// Textvorschläge aus den Begründungen (oder Abschluss-Sätzen) der Prüfung.
+    /// Textvorschläge für die Begründungen (oder Abschluss-Sätze) der Prüfung.
     ///
-    /// Zeigt Texte, die alle gegebenen Wörter enthalten, die häufigsten zuerst.
+    /// Aus der zentralen Liste (`suggestion list`): die des Fachs der Prüfung
+    /// und die ohne Fach, die alle gegebenen Wörter enthalten, die in
+    /// Bewertungen häufigsten zuerst.
     ///
     /// Beispiel:  exam suggest 3f9a2b1c rechenweg
     Suggest {
@@ -424,6 +449,103 @@ pub enum ExamCommand {
     /// `print_test_class_*.md` einmal je Klasse. Welche Platzhalter es gibt,
     /// steht in `placeholder.md` im selben Ordner.
     Templates,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SubjectCommand {
+    /// Alle Fächer auflisten.
+    #[command(alias = "ls")]
+    List,
+
+    /// Neues Fach anlegen, z. B. `subject add Mathe`.
+    Add {
+        /// Name des Fachs.
+        name: String,
+    },
+
+    /// Ein Fach umbenennen.
+    Rename {
+        /// Name oder Kennung des Fachs.
+        subject: String,
+
+        /// Der neue Name.
+        name: String,
+    },
+
+    /// Ein Fach löschen. Seine Prüfungen und Vorschläge bleiben, ohne Fach.
+    #[command(alias = "delete")]
+    Rm {
+        /// Name oder Kennung des Fachs.
+        subject: String,
+
+        /// Nicht nachfragen.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SuggestionCommand {
+    /// Die Vorschläge auflisten.
+    #[command(alias = "ls")]
+    List {
+        /// Nur die dieses Fachs (Name oder Kennung).
+        #[arg(long, value_name = "FACH", conflicts_with = "general")]
+        subject: Option<String>,
+
+        /// Nur die ohne Fach.
+        #[arg(long)]
+        general: bool,
+
+        /// Nur Abschluss-Sätze; ohne Angabe beide Arten.
+        #[arg(long, conflicts_with = "note")]
+        remark: bool,
+
+        /// Nur Begründungen.
+        #[arg(long)]
+        note: bool,
+    },
+
+    /// Einen Vorschlag anlegen.
+    ///
+    /// Beispiel:  suggestion add "Rechenweg fehlt" --subject Mathe
+    Add {
+        /// Der Text.
+        text: String,
+
+        /// Fach (Name oder Kennung). Ohne Angabe gilt er für jede Prüfung.
+        #[arg(long, value_name = "FACH")]
+        subject: Option<String>,
+
+        /// Ein Abschluss-Satz statt einer Begründung.
+        #[arg(long)]
+        remark: bool,
+    },
+
+    /// Text oder Fach eines Vorschlags ändern.
+    Edit {
+        /// Kennung oder ein eindeutiges Ende davon.
+        id: String,
+
+        /// Der neue Text.
+        #[arg(long)]
+        text: Option<String>,
+
+        /// Das neue Fach (Name oder Kennung).
+        #[arg(long, value_name = "FACH", conflicts_with = "general")]
+        subject: Option<String>,
+
+        /// Das Fach entfernen: gilt dann für jede Prüfung.
+        #[arg(long)]
+        general: bool,
+    },
+
+    /// Einen Vorschlag löschen. Texte in Bewertungen bleiben.
+    #[command(alias = "delete")]
+    Rm {
+        /// Kennung oder ein eindeutiges Ende davon.
+        id: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]

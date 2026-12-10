@@ -21,6 +21,8 @@ use teacher_class_core::grading::{
     StudentResult, SuggestInput, SuggestKind, VariantChoice,
 };
 use teacher_class_core::student::{Student, StudentInput};
+use teacher_class_core::subject::{Subject, SubjectInput};
+use teacher_class_core::suggestion::{Suggestion, SuggestionInput};
 use teacher_class_core::template::{Kind as TemplateKind, TemplateInfo, TemplateList};
 use teacher_class_core::{Config, ErrorCode, FieldError, Theme};
 use teacher_class_desktop::ApiError;
@@ -65,6 +67,10 @@ fn generate() -> String {
         decl::<RemarkInput>(&cfg),
         decl::<SuggestInput>(&cfg),
         decl::<SuggestKind>(&cfg),
+        decl::<Subject>(&cfg),
+        decl::<SubjectInput>(&cfg),
+        decl::<Suggestion>(&cfg),
+        decl::<SuggestionInput>(&cfg),
         decl::<Student>(&cfg),
         decl::<StudentInput>(&cfg),
         decl::<StudentResult>(&cfg),
