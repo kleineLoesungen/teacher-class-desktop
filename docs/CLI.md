@@ -102,9 +102,13 @@ zählen aber nicht, solange der Punkt entfällt. Fällt eine Variante beim Ände
 der Prüfung weg, zählen für ihre Schüler wieder alle Punkte.
 
 `exam duplicate PRÜFUNG` (auch `exam copy`) legt eine Kopie an: Schema,
-Bewertungsmatrix, Varianten, Begründungs-Einstellung und Klassen, **ohne**
-Bewertung; der Name bekommt „ (Kopie)“. Die Begründungen und Abschluss-Sätze der
-Vorlage bleiben als Vorschläge (`exam suggest`) der Kopie erhalten.
+Bewertungsmatrix, Varianten, Begründungs-Einstellung, Klassen und Fach,
+**ohne** Bewertung; der Name bekommt „ (Kopie)“.
+
+`exam add … --subject FACH` legt die Prüfung gleich mit Fach an;
+`exam subject PRÜFUNG [FACH]` setzt das Fach einer vorhandenen Prüfung, ohne
+FACH wird es entfernt. FACH ist der Name (ohne Beachtung der
+Groß-/Kleinschreibung) oder die Kennung. Das Fach steht in `exam show`.
 
 `exam score PRÜFUNG SCHÜLER GRUPPE PUNKT [--points P] [--note TEXT]` trägt die
 erreichten Punkte und die Begründung eines Schülers zu einem Prüfkriterium ein.
@@ -120,11 +124,13 @@ gilt für jede Prüfung (auch ohne `--notes`), steht in `exam results --json` al
 `remark` und im PDF-Ausdruck, nicht im Excel-Export. Zu lang (über 2000 Zeichen)
 ergibt Rückgabewert 4.
 
-`exam suggest PRÜFUNG [WÖRTER] [--remark]` zeigt Textvorschläge: Begründungen
-(mit `--remark`: Abschluss-Sätze) anderer Schüler derselben Prüfung, die **alle**
-Wörter enthalten, die häufigsten zuerst (höchstens 8). Bei einer Kopie zählen
-auch die Texte der Prüfungen, aus denen sie kopiert wurde. Mit `--json` eine
-Liste von Texten.
+`exam suggest PRÜFUNG [WÖRTER] [--remark]` zeigt Textvorschläge für Begründungen
+(mit `--remark`: Abschluss-Sätze) aus der zentralen Liste (`suggestion list`):
+die des Fachs der Prüfung und die ohne Fach, die **alle** Wörter enthalten, die
+in Bewertungen häufigsten zuerst (höchstens 8). Mit `--json` eine Liste von
+Texten. Jeder neue Text, den `exam score --note` oder `exam remark` speichert,
+wird selbst Vorschlag, mit dem Fach der Prüfung — außer es gibt ihn dort oder
+ohne Fach schon.
 
 `exam key PRÜFUNG --class KLASSE` zeigt den **Notenschlüssel**: wie oft jede Note
 der Bewertungsmatrix vorkommt und den Schnitt auf zwei Nachkommastellen (`–`,
@@ -165,6 +171,33 @@ eingebaut und werden nie aus der Datei gelesen.
 
 Bearbeiten einer Prüfung geht in der
 Oberfläche; auf der Kommandozeile legt man sie neu an.
+
+## Fächer und Vorschläge
+
+```bash
+teacher-class subject add Mathe
+teacher-class subject list
+teacher-class subject rename Mathe Mathematik
+teacher-class subject rm Mathematik            # fragt nach; -y ohne Rückfrage
+
+teacher-class suggestion add "Rechenweg fehlt" --subject Mathe
+teacher-class suggestion add "Weiter so!" --remark
+teacher-class suggestion list [--subject FACH | --general] [--note | --remark]
+teacher-class suggestion edit ID [--text TEXT] [--subject FACH | --general]
+teacher-class suggestion rm ID
+```
+
+Ein **Fach** hat nur einen Namen (höchstens 40 Zeichen, ohne Beachtung der
+Groß-/Kleinschreibung eindeutig). Wo ein Fach erwartet wird, geht der Name oder
+die Kennung. `subject rm` lässt Prüfungen und Vorschläge des Fachs stehen, dann
+ohne Fach; gibt es denselben Vorschlag ohne Fach schon, bleibt er einmal.
+
+Ein **Vorschlag** ist eine Begründung (Vorgabe) oder mit `--remark` ein
+Abschluss-Satz, mit oder ohne Fach. Derselbe Text steht je Art und Fach nur
+einmal, sonst Rückgabewert 4. `suggestion list` zeigt Art, Fach, wie oft der
+Text in Bewertungen steht (`VERW.`) und den Text; mit `--json` die Liste mit
+`kind`, `text`, `subject_id`, `uses`. Ändern oder Löschen eines Vorschlags
+ändert keine Bewertung.
 
 ## Kennungen
 

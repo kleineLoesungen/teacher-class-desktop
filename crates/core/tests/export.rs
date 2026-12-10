@@ -40,6 +40,7 @@ fn beispiel(class_ids: Vec<uuid::Uuid>) -> ExamInput {
         from_points: from,
     };
     ExamInput {
+        subject_id: None,
         name: "Klassenarbeit".into(),
         class_ids,
         groups: vec![

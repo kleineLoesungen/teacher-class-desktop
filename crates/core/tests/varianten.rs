@@ -54,6 +54,7 @@ fn at(group: u32, item: u32) -> ItemRef {
 /// Ausdruck (2, optional). Eine Variante ohne Rechtschreibung (18 Punkte).
 fn beispiel(class_ids: Vec<Uuid>) -> ExamInput {
     ExamInput {
+        subject_id: None,
         name: "Aufsatz".into(),
         class_ids,
         groups: vec![
@@ -299,16 +300,14 @@ fn die_kopie_schlaegt_die_texte_ihrer_vorlage_vor() {
             SuggestInput {
                 kind: SuggestKind::Remark,
                 query: "toll".into(),
-                // In der Kopie ist Max nicht der Verfasser — sein Text aus der
-                // Vorlage zählt.
-                exclude_student_id: Some(a.max),
             },
         )
         .unwrap();
         assert_eq!(list, vec!["Tolle Leistung".to_string()]);
     }
 
-    // Ist die Vorlage gelöscht, bleibt die Kopie, nur ohne diese Vorschläge.
+    // Die Vorschläge stehen in der zentralen Liste: Ist die Vorlage gelöscht,
+    // bleiben sie — und die Kopie auch.
     exam::delete(&a.conn, a.exam).unwrap();
     let list = grading::suggest(
         &a.conn,
@@ -316,11 +315,10 @@ fn die_kopie_schlaegt_die_texte_ihrer_vorlage_vor() {
         SuggestInput {
             kind: SuggestKind::Remark,
             query: String::new(),
-            exclude_student_id: None,
         },
     )
     .unwrap();
-    assert!(list.is_empty());
+    assert_eq!(list, vec!["Tolle Leistung".to_string()]);
     assert!(exam::get(&a.conn, copy.id).is_ok());
 }
 

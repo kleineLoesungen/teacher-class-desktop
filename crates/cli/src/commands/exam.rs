@@ -6,7 +6,7 @@ use teacher_class_core::exam::{
 use teacher_class_core::grading::{
     self, RemarkInput, ScoreInput, SuggestInput, SuggestKind, VariantChoice,
 };
-use teacher_class_core::{class, export, export_pdf, student};
+use teacher_class_core::{class, export, export_pdf, student, subject};
 
 use super::confirm::confirm;
 use crate::args::ExamCommand;
@@ -21,7 +21,11 @@ pub fn run(cmd: ExamCommand, app: &App, out: &Out) -> Result<()> {
             grade,
             notes,
             variant,
+            subject: subject_name,
         } => {
+            let subject_id = subject_name
+                .map(|s| subject::resolve(app.conn(), &s))
+                .transpose()?;
             let class_ids = class_ids
                 .iter()
                 .map(|c| class::resolve_id(app.conn(), c))
@@ -35,12 +39,31 @@ pub fn run(cmd: ExamCommand, app: &App, out: &Out) -> Result<()> {
                     grades: grade,
                     with_notes: notes,
                     variants: variant,
+                    subject_id,
                 },
             )?;
             out.done(
                 format!("Angelegt: {}  {}", Out::short_id(created.id), created.name),
                 &created,
             );
+            Ok(())
+        }
+
+        ExamCommand::Subject {
+            id,
+            subject: subject_name,
+        } => {
+            let id = exam::resolve_id(app.conn(), &id)?;
+            let mut input = exam::get(app.conn(), id)?.to_input();
+            input.subject_id = subject_name
+                .map(|s| subject::resolve(app.conn(), &s))
+                .transpose()?;
+            let updated = exam::update(app.conn(), id, input)?;
+            let label = match updated.subject_id {
+                Some(s) => subject::get(app.conn(), s)?.name,
+                None => "kein Fach".into(),
+            };
+            out.done(format!("Fach: {label}  {}", updated.name), &updated);
             Ok(())
         }
 
@@ -146,15 +169,7 @@ pub fn run(cmd: ExamCommand, app: &App, out: &Out) -> Result<()> {
             } else {
                 SuggestKind::Note
             };
-            let list = grading::suggest(
-                app.conn(),
-                exam_id,
-                SuggestInput {
-                    kind,
-                    query,
-                    exclude_student_id: None,
-                },
-            )?;
+            let list = grading::suggest(app.conn(), exam_id, SuggestInput { kind, query })?;
             out.suggestions(&list);
             Ok(())
         }
@@ -194,7 +209,11 @@ pub fn run(cmd: ExamCommand, app: &App, out: &Out) -> Result<()> {
                 .iter()
                 .map(|c| class::get(app.conn(), *c).map(|c| c.label()))
                 .collect::<teacher_class_core::Result<Vec<_>>>()?;
-            out.exam_detail(&exam, &labels);
+            let subject = exam
+                .subject_id
+                .map(|s| subject::get(app.conn(), s).map(|s| s.name))
+                .transpose()?;
+            out.exam_detail(&exam, &labels, subject.as_deref());
             Ok(())
         }
 

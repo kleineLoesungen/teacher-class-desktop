@@ -36,6 +36,7 @@ fn grade(name: &str, from: f64) -> GradeInput {
 /// Zwei Gruppen mit zusammen 20 Punkten und drei Noten.
 fn beispiel(class_ids: Vec<Uuid>) -> ExamInput {
     ExamInput {
+        subject_id: None,
         name: "Klassenarbeit 1".into(),
         class_ids,
         groups: vec![

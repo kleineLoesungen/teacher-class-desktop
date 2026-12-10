@@ -23,7 +23,7 @@ use rusqlite_migration::{M, Migrations, SchemaVersion};
 
 use crate::error::{Error, Result};
 
-const SQL: [&str; 7] = [
+const SQL: [&str; 8] = [
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_klassen.sql"),
     include_str!("../migrations/0003_pruefungen.sql"),
@@ -31,6 +31,7 @@ const SQL: [&str; 7] = [
     include_str!("../migrations/0005_archiv.sql"),
     include_str!("../migrations/0006_abschluss.sql"),
     include_str!("../migrations/0007_varianten.sql"),
+    include_str!("../migrations/0008_vorschlaege.sql"),
 ];
 
 static MIGRATIONS: LazyLock<Migrations<'static>> =

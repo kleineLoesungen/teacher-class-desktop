@@ -985,3 +985,38 @@ input[type="color"] {
   text-align: left;
   border-bottom: 1px solid var(--border);
 }
+
+/* --- Vorschläge ------------------------------------------------------------ */
+
+.subject-select {
+  max-width: 24rem;
+}
+
+.suggestion-search {
+  width: 100%;
+  margin-top: var(--space-4);
+}
+
+.suggestion-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.suggestion-row textarea {
+  width: 100%;
+}
+
+.suggestion-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.suggestion-meta .muted {
+  margin-right: auto;
+}

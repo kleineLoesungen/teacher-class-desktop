@@ -55,9 +55,10 @@ Eine Prüfung gilt für eine oder mehrere Klassen und besteht aus:
   Gesamtpunktzahl und das „bis“ werden berechnet. Welche Variante gilt, wählt man
   in der Bewertung je Schüler; ohne Wahl zählen alle Punkte.
 * **Duplizieren:** „Duplizieren“ legt eine Kopie der Prüfung an — Schema,
-  Matrizen, Varianten und Klassen, ohne Bewertung; der Name bekommt „(Kopie)“.
-  Die Begründungen und Abschluss-Sätze der Vorlage erscheinen in der Kopie als
-  Vorschläge.
+  Matrizen, Varianten, Klassen und Fach, ohne Bewertung; der Name bekommt
+  „(Kopie)“.
+* **Fach:** Eine Prüfung kann einem **Fach** gehören (optional). Es bestimmt,
+  welche Vorschläge beim Bewerten erscheinen.
 
 ### Bewerten in der App
 
@@ -67,9 +68,11 @@ und — wenn die Prüfung Begründungen vorsieht — eine Begründung oder einen
 Hinweis. Gespeichert wird, sobald ein Feld verlassen wird. Unter den Kriterien steht ein
 **Abschluss-Satz** („Tolle Leistung! Weiter so“) neben der Note, in jeder
 Prüfung, auch ohne Begründungen. Beim Tippen in einer Begründung oder im
-Abschluss-Satz erscheinen **Vorschläge**: Texte anderer Schüler derselben
-Prüfung (und der Prüfungen, aus denen sie kopiert wurde), die alle getippten Wörter enthalten, die häufigsten zuerst; ein Klick
-übernimmt den Text. Der Abschluss-Satz steht im PDF-Ausdruck, nicht im
+Abschluss-Satz erscheinen **Vorschläge** aus der zentralen Vorschlagsliste (siehe
+unten): die des Prüfungsfachs und die ohne Fach, die alle getippten Wörter
+enthalten, die in Bewertungen häufigsten zuerst; ein Klick übernimmt den Text.
+Wer einen neuen Text speichert, legt ihn damit auch als Vorschlag an, mit dem
+Fach der Prüfung. Der Abschluss-Satz steht im PDF-Ausdruck, nicht im
 Excel-Export. In der Kommandozeile: `exam remark`, `exam suggest`. Gruppensummen,
 Gesamtpunkte und die Note berechnet die Fachlogik; „nicht eingetragen“ ist
 etwas anderes als 0, und solange nichts eingetragen ist, gibt es keine Note.
@@ -86,6 +89,22 @@ sinkt seine Höchstpunktzahl unter die vergebenen Punkte, werden die Punkte
 zurückgenommen, die Begründung bleibt. Schaltet man die Begründungen ab,
 entfallen sie.
 
+
+### Vorschläge und Fächer
+
+Der Bereich **„Vorschläge“** (dritter Reiter links) sammelt alle Textvorschläge
+für Begründungen und Abschluss-Sätze an einer Stelle. Links stehen „Alle
+Vorschläge“, „Ohne Fach“ und die **Fächer**; „Neues Fach“ legt eines an,
+umbenennen und löschen geht im Kopf rechts. Rechts lassen sich Vorschläge
+anlegen, im Text ändern, einem Fach zuordnen (oder keinem) und löschen; die Zahl
+dahinter sagt, wie oft der Text in Bewertungen steht. Ändern oder Löschen eines
+Vorschlags ändert keine Bewertung. Wird ein Fach gelöscht, bleiben seine
+Prüfungen und Vorschläge — dann ohne Fach.
+
+Beim Aktualisieren auf diese Fassung werden alle Begründungen und
+Abschluss-Sätze, die schon in Bewertungen stehen, einmal als Vorschläge **ohne
+Fach** übernommen. In der Kommandozeile: `subject`, `suggestion`,
+`exam subject`.
 ### Excel-Export
 
 **„Als Excel exportieren“** in der Prüfung öffnet einen Speichern-Dialog.

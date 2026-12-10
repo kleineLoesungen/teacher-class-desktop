@@ -19,6 +19,8 @@ pub enum Table {
     Classes,
     Students,
     Exams,
+    Subjects,
+    Suggestions,
 }
 
 impl Table {
@@ -27,6 +29,8 @@ impl Table {
             Table::Classes => "classes",
             Table::Students => "students",
             Table::Exams => "exams",
+            Table::Subjects => "subjects",
+            Table::Suggestions => "suggestions",
         }
     }
 }

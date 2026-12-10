@@ -11,9 +11,9 @@
 //!
 //! * Zusätzlich gibt es je Schüler einen **Abschluss-Satz** ([`set_remark`]),
 //!   unabhängig von `with_notes`.
-//! * [`suggest`] schlägt beim Tippen Texte vor, die bei anderen Schülern
-//!   derselben Prüfung schon stehen — und in den Prüfungen, aus denen sie
-//!   kopiert wurde.
+//! * [`suggest`] schlägt beim Tippen Texte aus der zentralen Vorschlagsliste
+//!   vor ([`crate::suggestion`]): die des Fachs der Prüfung und die ohne Fach.
+//!   Ein neu gespeicherter Text wird dort selbst zum Vorschlag.
 //! * Je Schüler gilt eine **Variante** der Prüfung ([`set_variant`]): Die
 //!   entfallenden optionalen Punkte zählen nicht, die Note kommt aus der Matrix
 //!   der Variante. Ohne Wahl zählen alle Punkte. Eingetragene Punkte eines
@@ -24,7 +24,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -32,6 +32,7 @@ use uuid::Uuid;
 use crate::error::{Error, Result, Validator};
 use crate::exam::{self, Exam, ItemRef, from_half, omitted_key, parse_omitted, to_half};
 use crate::student::{self, Student};
+use crate::suggestion;
 
 /// Längste Begründung.
 pub const NOTE_MAX: usize = 2000;
@@ -112,15 +113,7 @@ pub struct VariantChoice {
     pub omitted: Vec<ItemRef>,
 }
 
-/// Wofür ein Vorschlag gedacht ist.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum SuggestKind {
-    /// Begründung zu einem Prüfkriterium.
-    Note,
-    /// Abschluss-Satz.
-    Remark,
-}
+pub use crate::suggestion::SuggestKind;
 
 /// Anfrage nach Textvorschlägen.
 #[derive(Debug, Clone, Deserialize, TS)]
@@ -129,13 +122,10 @@ pub struct SuggestInput {
     /// Das bisher Getippte; Vorschläge enthalten jedes Wort daraus.
     #[serde(default)]
     pub query: String,
-    /// Dieser Schüler wird nicht berücksichtigt (sein eigener Text).
-    #[serde(default)]
-    pub exclude_student_id: Option<Uuid>,
 }
 
 /// Höchstzahl der Vorschläge.
-pub const SUGGEST_MAX: usize = 8;
+pub const SUGGEST_MAX: usize = suggestion::SEARCH_MAX;
 
 // --- Lesen -----------------------------------------------------------------
 
@@ -358,6 +348,19 @@ pub fn set(conn: &Connection, exam_id: Uuid, input: ScoreInput) -> Result<Studen
     v.finish()?;
 
     let sid = student.id.to_string();
+    let before: Option<String> = conn
+        .query_row(
+            "SELECT note FROM exam_scores \
+             WHERE exam_id = ?1 AND student_id = ?2 AND group_pos = ?3 AND item_pos = ?4",
+            params![exam_id.to_string(), sid, input.group, input.item],
+            |r| r.get(0),
+        )
+        .optional()?;
+    // Nur ein neuer Text wird Vorschlag. Wer nur Punkte ändert, schickt die
+    // Begründung mit — ein gelöschter Vorschlag soll dadurch nicht zurückkehren.
+    if before.as_deref() != Some(note.as_str()) {
+        suggestion::remember(conn, SuggestKind::Note, &note, exam.subject_id)?;
+    }
     if half.is_none() && note.is_empty() {
         conn.execute(
             "DELETE FROM exam_scores \
@@ -401,6 +404,16 @@ pub fn set_remark(conn: &Connection, exam_id: Uuid, input: RemarkInput) -> Resul
     v.finish()?;
 
     let sid = student.id.to_string();
+    let before: Option<String> = conn
+        .query_row(
+            "SELECT text FROM exam_remarks WHERE exam_id = ?1 AND student_id = ?2",
+            params![exam_id.to_string(), sid],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if before.as_deref() != Some(text.as_str()) {
+        suggestion::remember(conn, SuggestKind::Remark, &text, exam.subject_id)?;
+    }
     if text.is_empty() {
         conn.execute(
             "DELETE FROM exam_remarks WHERE exam_id = ?1 AND student_id = ?2",
@@ -459,48 +472,14 @@ pub fn set_variant(
 
 // --- Vorschläge ------------------------------------------------------------
 
-/// Texte, die bei anderen Schülern derselben Prüfung — oder in einer Prüfung,
-/// aus der sie kopiert wurde — schon stehen und alle
-/// Wörter der Eingabe enthalten (ohne Beachtung der Groß-/Kleinschreibung).
-/// Gleiche Texte erscheinen einmal, die häufigsten zuerst, dann alphabetisch.
-/// Ein Text, der genau so schon getippt ist, wird nicht vorgeschlagen. Ohne
-/// Eingabe kommen die häufigsten Texte.
+/// Vorschläge aus der zentralen Liste ([`crate::suggestion`]): die des Fachs
+/// der Prüfung und die ohne Fach, die alle Wörter der Eingabe enthalten (ohne
+/// Beachtung der Groß-/Kleinschreibung). Gleiche Texte erscheinen einmal, die
+/// in Bewertungen häufigsten zuerst. Ein Text, der genau so schon getippt ist,
+/// wird nicht vorgeschlagen. Ohne Eingabe kommen die häufigsten Texte.
 pub fn suggest(conn: &Connection, exam_id: Uuid, input: SuggestInput) -> Result<Vec<String>> {
-    exam::get(conn, exam_id)?;
-    let sql = match input.kind {
-        SuggestKind::Note => {
-            "SELECT note, student_id FROM exam_scores WHERE exam_id = ?1 AND note <> ''"
-        }
-        SuggestKind::Remark => "SELECT text, student_id FROM exam_remarks WHERE exam_id = ?1",
-    };
-    let excluded = input.exclude_student_id.map(|u| u.to_string());
-    let mut stmt = conn.prepare(sql)?;
-
-    let typed = input.query.trim().to_lowercase();
-    let words: Vec<&str> = typed.split_whitespace().collect();
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    // Der ausgenommene Schüler gilt nur in dieser Prüfung; in der Vorlage stehen
-    // andere Schüler (oder sein Text aus einer früheren Prüfung).
-    let exams = std::iter::once(exam_id).chain(exam::sources(conn, exam_id)?);
-    for (n, id) in exams.enumerate() {
-        let rows = stmt.query_map([id.to_string()], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (text, sid) = row?;
-            if n == 0 && excluded.as_deref() == Some(sid.as_str()) {
-                continue;
-            }
-            let lower = text.to_lowercase();
-            if lower == typed || !words.iter().all(|w| lower.contains(w)) {
-                continue;
-            }
-            *counts.entry(text).or_default() += 1;
-        }
-    }
-    let mut list: Vec<(String, usize)> = counts.into_iter().collect();
-    list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    Ok(list.into_iter().take(SUGGEST_MAX).map(|(t, _)| t).collect())
+    let exam = exam::get(conn, exam_id)?;
+    suggestion::search(conn, input.kind, exam.subject_id, &input.query)
 }
 
 // --- Notenschlüssel --------------------------------------------------------

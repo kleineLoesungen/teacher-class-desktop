@@ -23,6 +23,8 @@ use teacher_class_core::grading::{
     VariantChoice,
 };
 use teacher_class_core::student::{self, Student, StudentInput};
+use teacher_class_core::subject::{self, Subject, SubjectInput};
+use teacher_class_core::suggestion::{self, Suggestion, SuggestionInput};
 use teacher_class_core::template::TemplateList;
 use teacher_class_core::{App, Config, Paths};
 use teacher_class_core::{export, export_pdf};
@@ -67,6 +69,62 @@ pub async fn class_archive(
 #[tauri::command]
 pub async fn class_delete(state: State<'_, AppState>, id: Uuid) -> ApiResult<()> {
     state.with(|app| class::delete(app.conn(), id))
+}
+
+// --- Fächer ----------------------------------------------------------------
+
+#[tauri::command]
+pub async fn subject_list(state: State<'_, AppState>) -> ApiResult<Vec<Subject>> {
+    state.with(|app| subject::list(app.conn()))
+}
+
+#[tauri::command]
+pub async fn subject_create(state: State<'_, AppState>, input: SubjectInput) -> ApiResult<Subject> {
+    state.with(|app| subject::create(app.conn(), input))
+}
+
+#[tauri::command]
+pub async fn subject_update(
+    state: State<'_, AppState>,
+    id: Uuid,
+    input: SubjectInput,
+) -> ApiResult<Subject> {
+    state.with(|app| subject::update(app.conn(), id, input))
+}
+
+/// Prüfungen und Vorschläge des Fachs bleiben, ohne Fach.
+#[tauri::command]
+pub async fn subject_delete(state: State<'_, AppState>, id: Uuid) -> ApiResult<()> {
+    state.with(|app| subject::delete(app.conn(), id))
+}
+
+// --- Vorschläge ------------------------------------------------------------
+
+#[tauri::command]
+pub async fn suggestion_list(state: State<'_, AppState>) -> ApiResult<Vec<Suggestion>> {
+    state.with(|app| suggestion::list(app.conn()))
+}
+
+#[tauri::command]
+pub async fn suggestion_create(
+    state: State<'_, AppState>,
+    input: SuggestionInput,
+) -> ApiResult<Suggestion> {
+    state.with(|app| suggestion::create(app.conn(), input))
+}
+
+#[tauri::command]
+pub async fn suggestion_update(
+    state: State<'_, AppState>,
+    id: Uuid,
+    input: SuggestionInput,
+) -> ApiResult<Suggestion> {
+    state.with(|app| suggestion::update(app.conn(), id, input))
+}
+
+#[tauri::command]
+pub async fn suggestion_delete(state: State<'_, AppState>, id: Uuid) -> ApiResult<()> {
+    state.with(|app| suggestion::delete(app.conn(), id))
 }
 
 // --- Schüler ---------------------------------------------------------------

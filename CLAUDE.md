@@ -42,9 +42,20 @@ Ausführlich im README („Was die App kann"). Was beim Ändern zählt:
   auf. Summen und Note **berechnet `core`**, auch hier rechnet die Oberfläche
   nicht nach. Ein Punkt hat eine optionale `description`. Dazu je Schüler ein
   **Abschluss-Satz** (`grading::set_remark`, Tabelle `exam_remarks`, auch ohne
-  `with_notes`), und `grading::suggest` liefert Textvorschläge aus den Texten
-  anderer Schüler derselben Prüfung und ihrer Vorlagen (`exam::sources`) —
-  gesucht wird in `core`, nicht in der Oberfläche.
+  `with_notes`), und `grading::suggest` liefert Textvorschläge — gesucht wird in
+  `core`, nicht in der Oberfläche.
+* **Fächer und Vorschläge** (`subject.rs`, `suggestion.rs`): Ein Fach ist nur
+  ein Name (eindeutig ohne Groß-/Kleinschreibung). Eine Prüfung hat optional
+  ein Fach (`Exam::subject_id`). Vorschläge (Begründung oder Abschluss-Satz)
+  stehen zentral in `suggestions`, optional je Fach, derselbe Text je Art und
+  Fach einmal. Beim Bewerten erscheinen die des Prüfungsfachs und die ohne
+  Fach, die in Bewertungen häufigsten zuerst. Ein **geänderter** Text aus
+  `grading::set`/`set_remark` wird Vorschlag mit dem Fach der Prüfung
+  (`suggestion::remember`), außer er steht dort oder ohne Fach schon. Ein Fach
+  löschen macht Prüfungen und Vorschläge fachlos, kein Text geht verloren.
+  Migration 0008 hat alle vorhandenen Texte einmal ohne Fach übernommen.
+  Oberfläche: Reiter „Vorschläge“ (`SubjectList`, `SuggestionsView`), Fach im
+  `ExamEditor`. CLI: `subject`, `suggestion`, `exam subject`, `exam add --subject`.
 * **Optionale Punkte und Varianten** (`exam.rs`, `grading.rs`): Ein Punkt kann
   `optional` sein. Eine **Variante** (`Exam::variants`) ist eine Kombination
   entfallender optionaler Punkte (`ItemRef`, Gruppe und Punkt nullbasiert) mit
@@ -60,7 +71,7 @@ Ausführlich im README („Was die App kann"). Was beim Ändern zählt:
   Druckvorlagen: Liste `varianten` (je Variante `name`, `max_punkte`,
   `anzahl_schueler`, eigene `noten`); in jeder `noten`-Liste zählt `anzahl`
   nur Schüler mit diesem Notenschlüssel, `anzahl_gesamt` alle.
-* **Duplizieren** (`exam::duplicate`): alles außer der Bewertung, Name mit
+* **Duplizieren** (`exam::duplicate`): alles außer der Bewertung (auch das Fach), Name mit
   „ (Kopie)“ (gekürzt auf `NAME_MAX`), `source_id` zeigt auf die Vorlage
   (`ON DELETE SET NULL`).
 * **Excel-Export** (`crates/core/src/export.rs`) schreibt **Formeln** für alles
@@ -507,6 +518,7 @@ Bitte nicht „nachrüsten":
 | `crates/core/tests/exam.rs` | Prüfungen: Halbpunkte, Matrix („bis“ berechnet, niedrigste Note bei 0), Ersetzen als Ganzes |
 | `crates/core/tests/grading.rs` | Bewertung: Halbpunkte, Bereich, Note an der Grenze, Begründung nur mit `with_notes`, Aufräumen beim Ändern der Prüfung |
 | `crates/core/tests/varianten.rs` | Optionale Punkte, Varianten (Prüfung, Wahl je Schüler, Note, Aufräumen, Entwurf), Duplikat samt Vorschlägen aus der Vorlage, Excel und PDF |
+| `crates/core/tests/vorschlaege.rs` | Fächer, zentrale Vorschläge (eindeutig je Art und Fach), Übernahme aus der Bewertung, Auswahl je Prüfungsfach, Fach löschen ohne Textverlust |
 | `crates/core/tests/database.rs` | Datenbank öffnen, Speicherort, **Aktualisieren einer alten Datenbank ohne Datenverlust** und die Sicherung davor |
 | `crates/core/tests/export.rs` | Excel-Datei: Blätter, Reihenfolge, Formeln **als Text** (gerechnet wird nicht) |
 | `crates/core/tests/export_pdf.rs` | PDF: Seite je Schüler, Texte im Inhaltsstrom, Folgeseiten, Pfad- und Klassenprüfung; Vorlagen: Platzhalter, Fehler mit Zeile, CSS, Logo, Standard immer verwendbar |

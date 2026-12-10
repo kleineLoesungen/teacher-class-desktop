@@ -22,6 +22,7 @@ fn beispiel(class_ids: Vec<uuid::Uuid>) -> ExamInput {
         ..Default::default()
     };
     ExamInput {
+        subject_id: None,
         name: "Klassenarbeit".into(),
         class_ids,
         groups: vec![

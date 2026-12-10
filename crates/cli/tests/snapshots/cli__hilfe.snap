@@ -10,6 +10,8 @@ Commands:
   class        Klassen verwalten
   student      Schüler einer Klasse verwalten
   exam         Prüfungen verwalten und als Excel exportieren
+  subject      Fächer verwalten (für Prüfungen und Textvorschläge)
+  suggestion   Textvorschläge für die Bewertung verwalten
   config       Einstellungen anzeigen und ändern
   db           Speicherort der Datenbank wählen
   paths        Zeigt, wo die Anwendung ihre Dateien ablegt

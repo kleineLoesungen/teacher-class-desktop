@@ -24,7 +24,10 @@ import type {
   ScoreInput,
   Student,
   StudentResult,
+  Subject,
   SuggestInput,
+  Suggestion,
+  SuggestionInput,
   TemplateList,
   VariantChoice,
 } from "./bindings";
@@ -37,6 +40,8 @@ import { ExamEditor } from "./components/ExamEditor";
 import { ExamList } from "./components/ExamList";
 import { GradingView } from "./components/GradingView";
 import { SettingsDialog } from "./components/SettingsDialog";
+import { type SubjectFilter, SubjectList } from "./components/SubjectList";
+import { SuggestionsView, type SuggestionTarget } from "./components/SuggestionsView";
 import { draftFromExam, type ExamDraft, emptyExamDraft, sameDraft, toExamInput } from "./lib/exam";
 import { classLabel } from "./lib/format";
 import { applyTheme } from "./lib/theme";
@@ -44,12 +49,18 @@ import { applyTheme } from "./lib/theme";
 type Selection = { kind: "none" } | { kind: "new" } | { kind: "class"; id: string };
 type ExamSelection = { kind: "none" } | { kind: "new" } | { kind: "exam"; id: string };
 
-type View = "classes" | "exams";
+type View = "classes" | "exams" | "suggestions";
 
 /** Die eingebaute Vorlage je Schüler: Vorgabe, auch wenn die Liste fehlt. */
 const STANDARD_TEMPLATE = "print_test_student_standard.md";
 
-type Dialog = "settings" | "delete-class" | "delete-exam" | { student: Student } | null;
+type Dialog =
+  | "settings"
+  | "delete-class"
+  | "delete-exam"
+  | "delete-subject"
+  | { student: Student }
+  | null;
 
 /** Eine neue Klasse beginnt im laufenden Jahr; das Jahr ist nur ein Vorschlag. */
 function emptyDraft(): ClassInput {
@@ -86,6 +97,15 @@ export function App() {
   // Druckvorlagen neben der Datenbank; gewählt wird in der Bewertung.
   const [templates, setTemplates] = useState<TemplateList>({ dir: "", templates: [] });
   const [template, setTemplate] = useState(STANDARD_TEMPLATE);
+
+  // Bereich „Vorschläge“: Fächer und die zentrale Vorschlagsliste.
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [subjectFilter, setSubjectFilter] = useState<SubjectFilter>({ kind: "all" });
+  const [subjectName, setSubjectName] = useState("");
+  const [subjectSaved, setSubjectSaved] = useState("");
+  // Zu welchem Feld im Bereich „Vorschläge“ ein Eingabefehler gehört.
+  const [suggestionTarget, setSuggestionTarget] = useState<SuggestionTarget | null>(null);
 
   const [config, setConfig] = useState<Config | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -172,6 +192,19 @@ export function App() {
     }
   }, [fail]);
 
+  const reloadSuggestions = useCallback(async () => {
+    try {
+      const [subjectList, suggestionList] = await Promise.all([
+        api.subjects.list(),
+        api.suggestions.list(),
+      ]);
+      setSubjects(subjectList);
+      setSuggestions(suggestionList);
+    } catch (raw) {
+      fail(raw);
+    }
+  }, [fail]);
+
   const reloadExams = useCallback(async () => {
     try {
       setExams(await api.exams.list());
@@ -196,8 +229,8 @@ export function App() {
       }
       fail(err);
     }
-    await Promise.all([reload(), reloadExams()]);
-  }, [fail, reload, reloadExams]);
+    await Promise.all([reload(), reloadExams(), reloadSuggestions()]);
+  }, [fail, reload, reloadExams, reloadSuggestions]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: nur einmal beim Start
   useEffect(() => {
@@ -523,13 +556,125 @@ export function App() {
     }
   }
 
+  async function leaveView(): Promise<boolean> {
+    if (view === "classes") return leaveCurrent();
+    if (view === "exams") return leaveCurrentExam();
+    return leaveSubject();
+  }
+
   async function switchView(next: View) {
     if (next === view) return;
-    if (!(view === "classes" ? await leaveCurrent() : await leaveCurrentExam())) return;
+    if (!(await leaveView())) return;
     setGrading(null);
     setFieldError(null);
     setNotice(null);
     setView(next);
+    // Beim Bewerten sind womöglich neue Vorschläge entstanden.
+    if (next === "suggestions") await reloadSuggestions();
+  }
+
+  // --- Fächer und Vorschläge -----------------------------------------------
+
+  const subjectDirty = subjectName !== subjectSaved;
+
+  function openSubjectFilter(next: SubjectFilter, name = "") {
+    setSubjectFilter(next);
+    setSubjectName(name);
+    setSubjectSaved(name);
+    setFieldError(null);
+    setSuggestionTarget(null);
+  }
+
+  /** Fehler im Bereich „Vorschläge“: ans Feld der Stelle, die ihn ausgelöst hat. */
+  function failAt(target: SuggestionTarget, raw: unknown) {
+    setSuggestionTarget(target);
+    fail(raw);
+  }
+
+  async function saveSubject(): Promise<boolean> {
+    if (subjectFilter.kind !== "subject" && subjectFilter.kind !== "new") return true;
+    setSaving(true);
+    try {
+      const input = { name: subjectName };
+      const subject =
+        subjectFilter.kind === "subject"
+          ? await api.subjects.update(subjectFilter.id, input)
+          : await api.subjects.create(input);
+      openSubjectFilter({ kind: "subject", id: subject.id }, subject.name);
+      await reloadSuggestions();
+      return true;
+    } catch (raw) {
+      failAt("subject", raw);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /** Wechseln speichert einen geänderten Namen; ein neues Fach ohne Speichern entfällt. */
+  async function leaveSubject(): Promise<boolean> {
+    if (subjectFilter.kind !== "subject" || !subjectDirty) return true;
+    return saveSubject();
+  }
+
+  async function selectSubjectFilter(next: SubjectFilter) {
+    if (!(await leaveSubject())) return;
+    const name =
+      next.kind === "subject" ? (subjects.find((s) => s.id === next.id)?.name ?? "") : "";
+    openSubjectFilter(next, name);
+  }
+
+  async function createSubject() {
+    if (!(await leaveSubject())) return;
+    openSubjectFilter({ kind: "new" });
+  }
+
+  async function removeSubject() {
+    setDialog(null);
+    if (subjectFilter.kind !== "subject") return;
+    try {
+      await api.subjects.remove(subjectFilter.id);
+      openSubjectFilter({ kind: "all" });
+      // Prüfungen und Vorschläge verlieren das Fach.
+      await Promise.all([reloadSuggestions(), reloadExams()]);
+    } catch (raw) {
+      fail(raw);
+    }
+  }
+
+  async function createSuggestion(input: SuggestionInput): Promise<boolean> {
+    try {
+      await api.suggestions.create(input);
+      setFieldError(null);
+      setSuggestionTarget(null);
+      await reloadSuggestions();
+      return true;
+    } catch (raw) {
+      failAt("new", raw);
+      return false;
+    }
+  }
+
+  async function updateSuggestion(id: string, input: SuggestionInput) {
+    try {
+      const updated = await api.suggestions.update(id, input);
+      setSuggestions((all) => all.map((s) => (s.id === id ? updated : s)));
+      setFieldError(null);
+      setSuggestionTarget(null);
+      // Die Zahl der Vorschläge je Fach kann sich geändert haben.
+      setSubjects(await api.subjects.list());
+    } catch (raw) {
+      failAt({ id }, raw);
+    }
+  }
+
+  async function removeSuggestion(suggestion: Suggestion) {
+    try {
+      await api.suggestions.remove(suggestion.id);
+      await reloadSuggestions();
+    } catch (raw) {
+      fail(raw);
+    }
   }
 
   // --- Einstellungen -------------------------------------------------------
@@ -568,6 +713,7 @@ export function App() {
     setExamSaved(emptyExamDraft());
     setGrading(null);
     setResults([]);
+    openSubjectFilter({ kind: "all" });
     setBanner(null);
     setNotice(null);
     setDialog(null);
@@ -588,6 +734,16 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || dialog) return;
+      if (view === "suggestions") {
+        if (e.key === "s") {
+          e.preventDefault();
+          void saveSubject();
+        } else if (e.key === "n") {
+          e.preventDefault();
+          void createSubject();
+        }
+        return;
+      }
       const inClasses = view === "classes";
       if (e.key === "s" && (inClasses ? selection.kind : examSelection.kind) !== "none") {
         e.preventDefault();
@@ -629,8 +785,25 @@ export function App() {
           >
             Prüfungen
           </button>
+          <button
+            type="button"
+            className="ghost"
+            aria-pressed={view === "suggestions"}
+            onClick={() => void switchView("suggestions")}
+          >
+            Vorschläge
+          </button>
         </div>
-        {view === "classes" ? (
+        {view === "suggestions" ? (
+          <SubjectList
+            subjects={subjects}
+            total={suggestions.length}
+            general={suggestions.filter((s) => s.subject_id === null).length}
+            selected={subjectFilter}
+            onSelect={(next) => void selectSubjectFilter(next)}
+            onCreate={() => void createSubject()}
+          />
+        ) : view === "classes" ? (
           <ClassList
             classes={classes}
             selectedId={selection.kind === "class" ? selection.id : null}
@@ -685,6 +858,24 @@ export function App() {
             onCreate={() => void changeDatabase("create")}
             onReset={() => void changeDatabase("reset")}
           />
+        ) : view === "suggestions" ? (
+          <SuggestionsView
+            filter={subjectFilter}
+            subjects={subjects}
+            suggestions={suggestions}
+            subjectName={subjectName}
+            subjectDirty={subjectDirty}
+            saving={saving}
+            errorFor={dialog ? null : suggestionTarget}
+            fieldMessage={fieldMessage}
+            onSubjectNameChange={setSubjectName}
+            onSaveSubject={() => void saveSubject()}
+            onCancelNew={() => openSubjectFilter({ kind: "all" })}
+            onDeleteSubject={() => setDialog("delete-subject")}
+            onCreate={createSuggestion}
+            onUpdate={(id, input) => void updateSuggestion(id, input)}
+            onDelete={(s) => void removeSuggestion(s)}
+          />
         ) : view === "exams" ? (
           examSelection.kind === "none" ? (
             <EmptyState
@@ -728,6 +919,7 @@ export function App() {
               preview={examPreview}
               classKeys={draftKeys}
               classes={classes}
+              subjects={subjects}
               isNew={examSelection.kind === "new"}
               dirty={examDirty}
               saving={saving}
@@ -804,6 +996,19 @@ export function App() {
           message={`„${examSaved.name}" wird mit Schema und Bewertungsmatrix endgültig gelöscht.`}
           confirmLabel="Endgültig löschen"
           onConfirm={() => void removeExam()}
+          onCancel={() => setDialog(null)}
+        />
+      )}
+
+      {dialog === "delete-subject" && subjectFilter.kind === "subject" && (
+        <ConfirmDialog
+          title="Fach löschen"
+          message={(() => {
+            const subject = subjects.find((x) => x.id === subjectFilter.id);
+            return `„${subjectSaved}" wird gelöscht. ${subject?.exam_count ?? 0} Prüfungen und ${subject?.suggestion_count ?? 0} Vorschläge bleiben erhalten, dann ohne Fach.`;
+          })()}
+          confirmLabel="Endgültig löschen"
+          onConfirm={() => void removeSubject()}
           onCancel={() => setDialog(null)}
         />
       )}

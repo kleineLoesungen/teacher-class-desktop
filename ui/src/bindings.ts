@@ -72,6 +72,10 @@ with_notes: boolean,
  */
 variants: Array<Variant>, 
 /**
+ * Das Fach ([`crate::subject`]); bestimmt die Vorschläge beim Bewerten.
+ */
+subject_id: string | null, 
+/**
  * Archivierte Prüfungen blendet die Oberfläche aus; gelöscht sind sie nicht.
  */
 archived: boolean, created_at: string, };
@@ -83,7 +87,11 @@ export type ExamInput = { name: string, class_ids: Array<string>, groups: Array<
 /**
  * Ob zu jedem Prüfkriterium eine Begründung gepflegt wird.
  */
-with_notes: boolean, variants: Array<VariantInput>, };
+with_notes: boolean, variants: Array<VariantInput>, 
+/**
+ * Das Fach; leer = ohne Fach.
+ */
+subject_id: string | null, };
 
 /**
  * Eine Meldung, die zu genau einem Eingabefeld gehört.
@@ -213,16 +221,46 @@ export type SuggestInput = { kind: SuggestKind,
 /**
  * Das bisher Getippte; Vorschläge enthalten jedes Wort daraus.
  */
-query: string, 
-/**
- * Dieser Schüler wird nicht berücksichtigt (sein eigener Text).
- */
-exclude_student_id: string | null, };
+query: string, };
 
 /**
  * Wofür ein Vorschlag gedacht ist.
  */
 export type SuggestKind = "note" | "remark";
+
+export type Subject = { id: string, name: string, 
+/**
+ * Wie viele Vorschläge diesem Fach gehören.
+ */
+suggestion_count: number, 
+/**
+ * Wie viele Prüfungen diesem Fach zugeordnet sind.
+ */
+exam_count: number, created_at: string, };
+
+/**
+ * Was von außen hereinkommt — ungeprüft.
+ */
+export type SubjectInput = { name: string, };
+
+export type Suggestion = { id: string, kind: SuggestKind, text: string, 
+/**
+ * Das Fach; `None` = gilt für jede Prüfung.
+ */
+subject_id: string | null, 
+/**
+ * Wie oft der Text in Bewertungen steht, über alle Prüfungen.
+ */
+uses: number, created_at: string, };
+
+/**
+ * Was von außen hereinkommt — ungeprüft.
+ */
+export type SuggestionInput = { kind: SuggestKind, text: string, 
+/**
+ * Das Fach; leer = ohne Fach.
+ */
+subject_id: string | null, };
 
 export type Student = { id: string, class_id: string, last_name: string, first_name: string, };
 

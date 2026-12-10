@@ -10,3 +10,5 @@ pub mod confirm;
 pub mod db;
 pub mod exam;
 pub mod student;
+pub mod subject;
+pub mod suggestion;

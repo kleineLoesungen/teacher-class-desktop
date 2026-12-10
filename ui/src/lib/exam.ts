@@ -26,6 +26,8 @@ export type ExamDraft = {
   /** Ob zu jedem Prüfkriterium eine Begründung gepflegt wird. */
   with_notes: boolean;
   variants: VariantDraft[];
+  /** Kennung des Fachs, "" = ohne Fach. */
+  subject_id: string;
 };
 
 export function emptyItemDraft(): ItemDraft {
@@ -43,6 +45,7 @@ export function emptyExamDraft(): ExamDraft {
     grades: DEFAULT_GRADES.map((name) => ({ name, from: name === "6" ? "0" : "" })),
     with_notes: false,
     variants: [],
+    subject_id: "",
   };
 }
 
@@ -73,6 +76,7 @@ export function draftFromExam(exam: Exam): ExamDraft {
     // Rust liefert die Matrix aufsteigend nach „ab“; die Reihenfolge bleibt.
     grades: exam.grades.map((g) => ({ name: g.name, from: formatPoints(g.from_points) })),
     with_notes: exam.with_notes,
+    subject_id: exam.subject_id ?? "",
     variants: exam.variants.map((v) => ({
       omitted: v.omitted.map((r) => ({ ...r })),
       grades: v.grades.map((g) => ({ name: g.name, from: formatPoints(g.from_points) })),
@@ -105,6 +109,7 @@ export function toExamInput(draft: ExamDraft): ExamInput {
     })),
     grades: draft.grades.map((g) => ({ name: g.name, from_points: parsePoints(g.from) })),
     with_notes: draft.with_notes,
+    subject_id: draft.subject_id === "" ? null : draft.subject_id,
     variants: draft.variants.map((v) => ({
       omitted: v.omitted,
       grades: v.grades.map((g) => ({ name: g.name, from_points: parsePoints(g.from) })),

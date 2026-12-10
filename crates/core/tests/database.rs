@@ -217,6 +217,62 @@ fn eine_vorhandene_datenbank_behaelt_beim_aktualisieren_alle_daten() {
     assert_eq!(results[0].groups[0].scores[0].note, "sauber gerechnet");
     assert_eq!(results[0].remark, "Weiter so");
     assert_eq!(results[0].variant, None);
+    assert_eq!(e.subject_id, None, "alte Prüfungen haben kein Fach");
+}
+
+#[test]
+fn texte_aus_alten_bewertungen_werden_einmal_vorschlaege_ohne_fach() {
+    use teacher_class_core::grading::{self, SuggestInput, SuggestKind};
+    use teacher_class_core::{db, suggestion};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("klassen.sqlite3");
+    datenbank_im_stand_6(&file);
+    // Ein zweiter Schüler mit demselben Text: daraus wird kein zweiter Vorschlag.
+    let old = rusqlite::Connection::open(&file).unwrap();
+    old.execute_batch(
+        "INSERT INTO students (id, class_id, last_name, first_name, created_at)
+             VALUES ('0190a000-0000-7000-8000-000000000004', '0190a000-0000-7000-8000-000000000001',
+                     'Beispiel', 'Eva', '2025-09-01T08:00:00Z');
+         INSERT INTO exam_scores (exam_id, student_id, group_pos, item_pos, points_half, note)
+             VALUES ('0190a000-0000-7000-8000-000000000003', '0190a000-0000-7000-8000-000000000004',
+                     0, 0, 10, 'sauber gerechnet');
+         INSERT INTO exam_remarks (exam_id, student_id, text)
+             VALUES ('0190a000-0000-7000-8000-000000000003', '0190a000-0000-7000-8000-000000000004',
+                     'Weiter so');",
+    )
+    .unwrap();
+    drop(old);
+
+    let conn = db::open(&file).unwrap();
+
+    let list: Vec<_> = suggestion::list(&conn)
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.kind, s.text, s.subject_id, s.uses))
+        .collect();
+    assert_eq!(
+        list,
+        vec![
+            (SuggestKind::Note, "sauber gerechnet".to_string(), None, 2),
+            (SuggestKind::Remark, "Weiter so".to_string(), None, 2),
+        ]
+    );
+    let exam_id = teacher_class_core::exam::list(&conn).unwrap()[0].id;
+    let vorschlag = grading::suggest(
+        &conn,
+        exam_id,
+        SuggestInput {
+            kind: SuggestKind::Note,
+            query: "sauber".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(vorschlag, vec!["sauber gerechnet"]);
+    // Die Bewertungen selbst sind unverändert.
+    let scores: i64 = conn
+        .query_row("SELECT count(*) FROM exam_scores", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(scores, 2);
 }
 
 #[test]

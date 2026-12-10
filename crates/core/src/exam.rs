@@ -109,6 +109,8 @@ pub struct Exam {
     pub with_notes: bool,
     /// Notenschlüssel-Varianten; leer, wenn immer alle Punkte zählen.
     pub variants: Vec<Variant>,
+    /// Das Fach ([`crate::subject`]); bestimmt die Vorschläge beim Bewerten.
+    pub subject_id: Option<Uuid>,
     /// Archivierte Prüfungen blendet die Oberfläche aus; gelöscht sind sie nicht.
     pub archived: bool,
     #[serde(with = "crate::timestamp::serde_rfc3339")]
@@ -160,6 +162,9 @@ pub struct ExamInput {
     pub with_notes: bool,
     #[serde(default)]
     pub variants: Vec<VariantInput>,
+    /// Das Fach; leer = ohne Fach.
+    #[serde(default)]
+    pub subject_id: Option<Uuid>,
 }
 
 impl Exam {
@@ -195,6 +200,7 @@ impl Exam {
                 .collect(),
             grades: grades(&self.grades),
             with_notes: self.with_notes,
+            subject_id: self.subject_id,
             variants: self
                 .variants
                 .iter()
@@ -289,6 +295,7 @@ struct Clean {
     name: String,
     class_ids: Vec<Uuid>,
     with_notes: bool,
+    subject_id: Option<Uuid>,
     groups: Vec<(String, Vec<CleanItem>)>,
     /// Aufsteigend nach `from_half`.
     grades: Vec<(String, i64)>,
@@ -534,6 +541,7 @@ impl ExamInput {
             name,
             class_ids,
             with_notes: self.with_notes,
+            subject_id: self.subject_id,
             groups,
             grades,
             variants,
@@ -669,11 +677,12 @@ pub fn list(conn: &Connection) -> Result<Vec<Exam>> {
 }
 
 pub fn get(conn: &Connection, id: Uuid) -> Result<Exam> {
-    let (name, created_at, with_notes, archived): (String, String, bool, bool) = conn
+    type Head = (String, String, bool, bool, Option<String>);
+    let (name, created_at, with_notes, archived, subject): Head = conn
         .query_row(
-            "SELECT name, created_at, with_notes, archived FROM exams WHERE id = ?1",
+            "SELECT name, created_at, with_notes, archived, subject_id FROM exams WHERE id = ?1",
             [id.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?
         .ok_or(Error::NotFound)?;
@@ -786,6 +795,7 @@ pub fn get(conn: &Connection, id: Uuid) -> Result<Exam> {
         max_points: from_half(total),
         with_notes,
         variants,
+        subject_id: subject.as_deref().map(ids::parse).transpose()?,
         archived,
         created_at: timestamp::from_text(&created_at)?,
     })
@@ -804,32 +814,6 @@ fn matrix(rows: &[(String, i64)], total: i64) -> Vec<Grade> {
         .collect()
 }
 
-/// Die Vorlagen einer kopierten Prüfung, die nächste zuerst. Gelöschte oder im
-/// Kreis verweisende Vorlagen beenden die Kette.
-pub(crate) fn sources(conn: &Connection, id: Uuid) -> Result<Vec<Uuid>> {
-    let mut chain: Vec<Uuid> = Vec::new();
-    let mut current = id;
-    loop {
-        let next: Option<String> = conn
-            .query_row(
-                "SELECT source_id FROM exams WHERE id = ?1",
-                [current.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?
-            .flatten();
-        let Some(next) = next.and_then(|s| ids::parse(&s).ok()) else {
-            break;
-        };
-        if next == id || chain.contains(&next) {
-            break;
-        }
-        chain.push(next);
-        current = next;
-    }
-    Ok(chain)
-}
-
 // --- Schreiben -------------------------------------------------------------
 
 pub fn create(conn: &Connection, input: ExamInput) -> Result<Exam> {
@@ -837,9 +821,10 @@ pub fn create(conn: &Connection, input: ExamInput) -> Result<Exam> {
 }
 
 /// Legt eine Kopie der Prüfung an: Schema, Matrizen, Varianten, Klassen und
-/// Begründungs-Einstellung, nicht aber die Bewertung. Der Name bekommt
-/// „ (Kopie)“. Die Kopie merkt sich ihre Vorlage; deren Texte erscheinen in
-/// den Vorschlägen der Bewertung ([`crate::grading::suggest`]).
+/// Begründungs-Einstellung und Fach, nicht aber die Bewertung. Der Name bekommt
+/// „ (Kopie)“. Die Kopie merkt sich ihre Vorlage (`source_id`). Die Texte der
+/// Vorlage stehen in der zentralen Vorschlagsliste ([`crate::suggestion`]) und
+/// erscheinen deshalb auch beim Bewerten der Kopie.
 pub fn duplicate(conn: &Connection, id: Uuid) -> Result<Exam> {
     let source = get(conn, id)?;
     let mut input = source.to_input();
@@ -862,13 +847,14 @@ fn insert(conn: &Connection, input: ExamInput, source: Option<Uuid>) -> Result<E
     let id = Uuid::now_v7();
     let tx = conn.unchecked_transaction()?;
     tx.execute(
-        "INSERT INTO exams (id, name, with_notes, source_id, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO exams (id, name, with_notes, source_id, subject_id, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![
             id.to_string(),
             clean.name,
             clean.with_notes,
             source.map(|s| s.to_string()),
+            clean.subject_id.map(|s| s.to_string()),
             timestamp::to_text(timestamp::now())
         ],
     )?;
@@ -885,8 +871,13 @@ pub fn update(conn: &Connection, id: Uuid, input: ExamInput) -> Result<Exam> {
     check_classes(conn, &clean)?;
     let tx = conn.unchecked_transaction()?;
     tx.execute(
-        "UPDATE exams SET name = ?2, with_notes = ?3 WHERE id = ?1",
-        rusqlite::params![id.to_string(), clean.name, clean.with_notes],
+        "UPDATE exams SET name = ?2, with_notes = ?3, subject_id = ?4 WHERE id = ?1",
+        rusqlite::params![
+            id.to_string(),
+            clean.name,
+            clean.with_notes,
+            clean.subject_id.map(|s| s.to_string())
+        ],
     )?;
     // Gruppen löschen die Punkte mit (ON DELETE CASCADE).
     // Varianten löschen ihre Matrizen mit.
@@ -940,6 +931,13 @@ fn check_classes(conn: &Connection, clean: &Clean) -> Result<()> {
             class::get(conn, *id).is_ok(),
             "classes",
             "eine gewählte Klasse gibt es nicht mehr",
+        );
+    }
+    if let Some(id) = clean.subject_id {
+        v.require(
+            crate::subject::exists(conn, id)?,
+            "subject_id",
+            "dieses Fach gibt es nicht mehr",
         );
     }
     v.finish()
