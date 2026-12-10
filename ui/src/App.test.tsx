@@ -1101,13 +1101,14 @@ describe("Oberfläche", () => {
       await user.click(screen.getByRole("button", { name: "Bewerten" }));
       await user.click(await screen.findByRole("button", { name: /Muster, Max/ }));
 
-      await user.type(screen.getByRole("textbox", { name: "Gruppe 1 Punkt 1 Punkte" }), "9");
+      const points = screen.getByRole("textbox", { name: "Gruppe 1 Punkt 1 Punkte" });
+      await user.type(points, "9");
       nextError = {
         code: "validation_failed",
         message: "x",
         fields: [{ field: "points", message: "Punkte müssen zwischen 0 und 2.5 liegen" }],
       };
-      await user.tab();
+      fireEvent.blur(points);
 
       expect(await screen.findByText("Punkte müssen zwischen 0 und 2.5 liegen")).toBeTruthy();
     });

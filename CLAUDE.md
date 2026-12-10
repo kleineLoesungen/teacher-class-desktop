@@ -57,6 +57,9 @@ Ausführlich im README („Was die App kann"). Was beim Ändern zählt:
   wegfällt. Excel: je Variante eine Matrix auf „Bewertung“, „entfällt“ in den
   Zellen, Spalte „Notenschlüssel“ hinter dem Abschluss-Satz (die Notenspalte
   wandert nicht).
+  Druckvorlagen: Liste `varianten` (je Variante `name`, `max_punkte`,
+  `anzahl_schueler`, eigene `noten`); in jeder `noten`-Liste zählt `anzahl`
+  nur Schüler mit diesem Notenschlüssel, `anzahl_gesamt` alle.
 * **Duplizieren** (`exam::duplicate`): alles außer der Bewertung, Name mit
   „ (Kopie)“ (gekürzt auf `NAME_MAX`), `source_id` zeigt auf die Vorlage
   (`ON DELETE SET NULL`).

@@ -920,24 +920,60 @@ fn common_values(exam: &Exam, label: &str, results: &[StudentResult]) -> Values 
         .set("begruendungen", if exam.with_notes { "ja" } else { "" })
         .set("datum", today())
         .set("anzahl_schueler", results.len().to_string());
-    v.set_list("noten", grade_values(&exam.grades, results));
+    v.set_list("noten", grade_values(&exam.grades, results, None));
+    let variants = exam
+        .variants
+        .iter()
+        .enumerate()
+        .map(|(i, variant)| {
+            let index = Some(i as u32);
+            let mut n = Values::new();
+            n.set("name", variant.label.clone())
+                .set("max_punkte", points(variant.max_points))
+                .set(
+                    "anzahl_schueler",
+                    results
+                        .iter()
+                        .filter(|r| r.variant == index)
+                        .count()
+                        .to_string(),
+                );
+            n.set_list("noten", grade_values(&variant.grades, results, index));
+            n
+        })
+        .collect();
+    v.set_list("varianten", variants);
     v
 }
 
-/// Die Matrix `grades` als Liste `noten`; `anzahl` zählt die Noten in `results`.
-fn grade_values(grades: &[exam::Grade], results: &[StudentResult]) -> Vec<Values> {
+/// Die Matrix `grades` als Liste `noten`. `anzahl` zählt die Noten der Schüler
+/// mit dem Notenschlüssel `variant` (`None`: alle Punkte zählen), denn nur für
+/// sie gilt diese Matrix; `anzahl_gesamt` zählt den Notennamen bei allen.
+fn grade_values(
+    grades: &[exam::Grade],
+    results: &[StudentResult],
+    variant: Option<u32>,
+) -> Vec<Values> {
     grades
         .iter()
         .map(|g| {
-            let count = results
-                .iter()
-                .filter(|r| r.grade.as_deref() == Some(g.name.as_str()))
-                .count();
+            let with_grade = || {
+                results
+                    .iter()
+                    .filter(|r| r.grade.as_deref() == Some(g.name.as_str()))
+            };
             let mut n = Values::new();
             n.set("name", g.name.clone())
                 .set("von", points(g.from_points))
                 .set("bis", points(g.to_points))
-                .set("anzahl", count.to_string());
+                .set(
+                    "anzahl",
+                    with_grade()
+                        .filter(|r| r.variant == variant)
+                        .count()
+                        .to_string(),
+                )
+                .set("anzahl_gesamt", with_grade().count().to_string());
             n
         })
         .collect()
@@ -996,15 +1032,14 @@ pub fn build(
             for res in &results {
                 let mut root = common.clone();
                 root.extend(student_values(&exam, res));
-                // Auf der Seite eines Schülers mit Variante steht deren Matrix;
-                // gezählt wird unter den Schülern derselben Variante.
+                // Auf der Seite eines Schülers mit Variante steht deren Matrix.
+                // `anzahl` zählt so oder so unter den Schülern mit demselben
+                // Notenschlüssel — das ist die Matrix, die für sie gilt.
                 if let Some(variant) = res.variant.and_then(|i| exam.variants.get(i as usize)) {
-                    let same: Vec<StudentResult> = results
-                        .iter()
-                        .filter(|r| r.variant == res.variant)
-                        .cloned()
-                        .collect();
-                    root.set_list("noten", grade_values(&variant.grades, &same));
+                    root.set_list(
+                        "noten",
+                        grade_values(&variant.grades, &results, res.variant),
+                    );
                 }
                 let blocks = markdown::parse(&compiled.render(&root)).map_err(fail)?;
                 doc.new_page();

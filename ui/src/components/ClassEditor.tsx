@@ -36,7 +36,7 @@ export function ClassEditor(props: Props) {
   return (
     <section className="editor" aria-label="Klasse">
       <header className="editor-head">
-        <div className="field grow">
+        <div className="field grow short">
           <input
             className="title-input"
             aria-label="Klassenname"
@@ -66,24 +66,26 @@ export function ClassEditor(props: Props) {
           <FieldMessage id="year-error" message={yearError} />
         </div>
 
-        {!isNew && (
-          <>
-            <button type="button" className="ghost" onClick={props.onArchive}>
-              {props.archived ? "Aus dem Archiv holen" : "Archivieren"}
-            </button>
-            <button type="button" className="ghost" onClick={props.onDelete}>
-              Klasse löschen
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          className="primary"
-          disabled={saving || (!dirty && !isNew)}
-          onClick={props.onSave}
-        >
-          {saving ? "Speichert …" : "Speichern"}
-        </button>
+        <div className="head-actions">
+          {!isNew && (
+            <>
+              <button type="button" className="ghost" onClick={props.onArchive}>
+                {props.archived ? "Aus dem Archiv holen" : "Archivieren"}
+              </button>
+              <button type="button" className="ghost" onClick={props.onDelete}>
+                Klasse löschen
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="primary"
+            disabled={saving || (!dirty && !isNew)}
+            onClick={props.onSave}
+          >
+            {saving ? "Speichert …" : "Speichern"}
+          </button>
+        </div>
       </header>
 
       {isNew ? (
